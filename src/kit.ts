@@ -1,5 +1,6 @@
 // What every game shares: the round clock, sound, the players' hands, bursts, and the small geometry of hit-testing.
 // (The React shell that mounts a game lives in stage.tsx; nothing here touches React.)
+import type { Practice } from './gameplay.ts';
 import type { Entity, GraphNode } from 'playcanvas';
 import { cutout, playerCount, players, sim, tuning, wantCutout } from './pose.ts';
 import { CUT } from './cut.ts';
@@ -15,7 +16,7 @@ export const COUNTDOWN = 3;
 // `mode` is one of the game's own modes ('' when it has none). `team`: two players, one shared score (the game must
 // then end with the same score for both). `best`: the score to beat, for this player, game, mode and stage.
 // `notes` handed to onEnd are one short list per player of what stood out ("Best slash: 5 fruit") for the results screen.
-export type GameProps = { n: number; stage: number; mode: string; team: boolean; best: number; onEnd: (scores: number[], notes?: string[][]) => void; onError?: (message: string) => void };
+export type GameProps = { n: number; stage: number; mode: string; team: boolean; best: number; practice?: Practice; onEnd: (scores: number[], notes?: string[][], seconds?: number) => void; onReady?: () => void; onError?: (message: string) => void };
 type HudKey = 'clock' | 'big' | 's0' | 's1' | 'h0' | 'h1';
 export type Hud = ((key: HudKey, text: string) => void) & {
   flash: (color: string) => void; shake: (amount?: number) => void; p: (kind: 's' | 'h', p: number, text: string) => void;
