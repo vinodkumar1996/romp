@@ -62,7 +62,7 @@ root. A plain HTTP LAN address will not have camera access unless the browser ex
 prefer HTTPS for playing on another device.
 
 In `?sim` mode, move the mouse to control a hand, use the arrow keys to lean/jump/duck, A/D to raise hands, and F to
-close a fist. Click or tap during a round to pause; Escape also pauses.
+close a fist. Simulation menus use direct mouse/keyboard input (automatic hand dwell is disabled there). Click or tap during a round to pause; Escape also pauses.
 
 ## Setup and verification checklist
 

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
-import { CATEGORIES, GAME_CATEGORY, favoriteKey, filterLibrary, parseFavorites, type Category } from './library-ui.ts';
+import { CATEGORIES, GAME_CATEGORY, favoriteKey, filterLibrary, parseFavorites, menuDwell, type Category } from './library-ui.ts';
 import { MOTION_GAMES, type GameId } from './game-catalog.ts';
 import { motionGame } from './motion-stage.tsx';
 import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
@@ -201,7 +201,7 @@ function HandCursor() {
         if (aim && !aim.disabled) aim.click();
       }
       // Dwell: only in "hold" mode, or while the hand model is blind (and then only after giving it time to find the hand).
-      const dwell = !fistMode || (!sees && now - shownAt > BLIND_AFTER);
+      const dwell = menuDwell(sim,fistMode,sees,now-shownAt,BLIND_AFTER); // a simulation mouse must not click by idling
       const p = dwell && target ? Math.min(1, Math.max(0, (now - since) / settings.dwell)) : 0;
       el.current!.style.setProperty('--p', String(p));
       if (p === 1) { target!.click(); since = now + settings.dwell; } // pause before it can re-fire

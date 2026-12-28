@@ -1,4 +1,4 @@
-import { CATEGORIES, GAME_CATEGORY, filterLibrary, favoriteKey, parseFavorites } from "./library-ui.ts";
+import { CATEGORIES, GAME_CATEGORY, filterLibrary, favoriteKey, parseFavorites, menuDwell } from "./library-ui.ts";
 import { GAME_IDS, MOTION_GAMES } from './game-catalog.ts';
 import { cueAt, duration, period, freshPlayer, stepPlayer, closeCue, type Input } from './motion-core.ts';
 import { normalizeFitness, normalizePrefs, defaultSteps, stepSeconds, renameFitness, fitnessReport, timerRemaining } from "./fitness.ts";
@@ -299,3 +299,8 @@ assert.deepEqual(filterLibrary(library,2,'','Favorites',['run','beacon']).map(g=
 assert.equal(filterLibrary(library,1,'impossible','All',[]).length,0);
 assert.deepEqual(filterLibrary(library,1,'','Memory',[]).map(g=>g.id),['echo']);
 console.log('library filters ok');
+assert.equal(menuDwell(true,false,false,10000,4000),false);
+assert.equal(menuDwell(true,true,false,10000,4000),false);
+assert.equal(menuDwell(false,false,false,0,4000),true);
+assert.equal(menuDwell(false,true,false,4001,4000),true);
+assert.equal(menuDwell(false,true,true,10000,4000),false);
