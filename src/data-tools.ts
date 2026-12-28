@@ -1,3 +1,4 @@
+import { isMotion, validMetrics, metricsFromNotes, accuracy } from './advanced.ts';
 import { isGameId, GAME_NAMES } from './game-catalog.ts';
 import { normalizeFitness, renameFitness, STEP_LABEL, type FitnessData } from './fitness.ts';
 import { defaults, type Db, type Session } from './stats.ts';
@@ -41,6 +42,7 @@ function validateData(raw:unknown):Db {
    for(const [i,v] of logs.entries()){
      const l=object(v);
      if(typeof l.who!=='string'||!names.includes(l.who)||typeof l.kind!=='string'||!(Object.hasOwn(STEP_LABEL,l.kind)||l.kind==='routine')||!validTime(l.t)||!whole(l.seconds,0,86400)||!whole(l.points,0,1e7))throw Error('Invalid fitness log at row '+(i+1)+'.');
+     if(l.metrics!==undefined&&(!isMotion(String(l.kind))||!validMetrics(l.metrics)))throw Error('Invalid cue metrics at fitness row '+(i+1)+'.');
    }
    fitness=normalizeFitness({prefs,logs},names);
  }
@@ -97,8 +99,9 @@ export const csvCell=(v:unknown)=>{
 };
 const iso=(t:number)=>validTime(t)?new Date(t).toISOString():'';
 const csv=(rows:unknown[][])=>rows.map(r=>r.map(csvCell).join(',')).join('\r\n')+'\r\n';
-export const rankedCsv=(db:Db,who='')=>csv([['date_utc','player','game','variant','stage','score','stars','activity_points','xp','measured_seconds','notes'],...db.sessions.filter(s=>!s.game.startsWith('bonus:')&&(!who||s.who===who)).map(s=>[iso(s.t),s.who,s.game,s.variant??'',s.stage??1,s.score,s.stars,s.points,s.xp,s.seconds,s.notes?.join(' | ')])]);
-export const fitnessCsv=(db:Db,who='')=>csv([['date_utc','player','activity','type','seconds','activity_points'],...db.sessions.filter(s=>isGameId(s.game)&&(!who||s.who===who)).map(s=>[iso(s.t),s.who,s.game,'ranked',s.seconds,s.points]),...(db.fitness?.logs??[]).filter(l=>!who||l.who===who).map(l=>[iso(l.t),l.who,l.kind,isGameId(l.kind)?'practice':'timer_or_routine',l.seconds,l.points])]);
+const metricCells=(m:ReturnType<typeof validMetrics>)=>[m?.hits,m?.misses,m?accuracy(m):undefined,m?.bestStreak];
+export const rankedCsv=(db:Db,who='')=>csv([['date_utc','player','game','variant','stage','score','stars','activity_points','xp','measured_seconds','notes','cues_hit','cues_missed','accuracy_percent','best_streak'],...db.sessions.filter(s=>!s.game.startsWith('bonus:')&&(!who||s.who===who)).map(s=>[iso(s.t),s.who,s.game,s.variant??'',s.stage??1,s.score,s.stars,s.points,s.xp,s.seconds,s.notes?.join(' | '),...metricCells(metricsFromNotes(s.game,s.notes))])]);
+export const fitnessCsv=(db:Db,who='')=>csv([['date_utc','player','activity','type','seconds','activity_points','cues_hit','cues_missed','accuracy_percent','best_streak'],...db.sessions.filter(s=>isGameId(s.game)&&(!who||s.who===who)).map(s=>[iso(s.t),s.who,s.game,'ranked',s.seconds,s.points,...metricCells(metricsFromNotes(s.game,s.notes))]),...(db.fitness?.logs??[]).filter(l=>!who||l.who===who).map(l=>[iso(l.t),l.who,l.kind,isGameId(l.kind)?'practice':'timer_or_routine',l.seconds,l.points,...metricCells(l.metrics)])]);
 
 export function performanceReport(db:Db,who:string,game:string,days:number,now=Date.now()){
  days=Math.max(1,Math.min(90,Math.trunc(days)||30));

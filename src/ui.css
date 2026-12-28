@@ -367,3 +367,13 @@ body {font-family:Fredoka,system-ui,sans-serif;}
 .performance-report .fitness-chart{min-height:130px;}
 @media(max-width:800px){.data-layout{grid-template-columns:minmax(0,1fr);}.data-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.data-panel .row>button{flex:1 1 auto;}.data-panel{padding:12px;}}
 .data-notice{position:sticky;top:0;z-index:3;background:var(--night);padding:8px;border-radius:8px;border:1px solid var(--panel-line);}
+.practice-options {gap:8px;}
+.practice-options button[aria-pressed=true]{background:#9ce7ec;color:#09232a;border-color:#9ce7ec;}
+.tutorial-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.cup{border-top:1px solid var(--panel-line);padding-top:12px;display:flex;flex-direction:column;gap:8px;}
+.result-metrics{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;}
+.result-metrics span{background:#0a1422;padding:6px 12px;border-radius:8px;}
+.result-metrics b{color:var(--cyan);}
+.motion-guide{font-size:.85em;text-align:center;background:#132438;padding:5px 8px;color:#dbeeff;}
+.motion-player-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@media(max-width:600px){.tutorial-grid{grid-template-columns:1fr;}.motion-player-head{flex-wrap:wrap;}.motion-player-head span{font-size:.7em;}}

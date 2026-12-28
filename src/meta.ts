@@ -1,5 +1,6 @@
 // Progression: stars, stages, XP and levels, achievements, daily challenges.
 // Everything is *derived* from the list of sessions — there is no second copy of progress to fall out of sync.
+import { metricsFromNotes, accuracy } from './advanced.ts';
 import { MOTION_GAMES } from './game-catalog.ts';
 import { DAY_GOAL, summary, type Session } from './stats.ts';
 
@@ -47,6 +48,10 @@ export function levelOf(xp: number) {
 const dayOf = (t: number) => new Date(t).toLocaleDateString('en-CA');
 type Ctx = { all: Session[]; who: string; games: Session[]; now: number };
 export const BADGES: { id: string; name: string; how: string; test: (c: Ctx) => boolean }[] = [
+  { id: 'motion-eight', name: 'Motion explorer', how: 'Finish all eight original motion games in ranked play', test: c=>MOTION_GAMES.every(g=>c.games.some(s=>s.game===g.id)) },
+  { id: 'cue-precision', name: 'Steady focus', how: 'Complete at least 10 cues with 90% accuracy in one ranked round', test:c=>c.games.some(s=>{const m=metricsFromNotes(s.game,s.notes);return !!m&&m.hits+m.misses>=10&&(accuracy(m)??0)>=90;}) },
+  { id: 'cue-streak', name: 'On a roll', how: 'Complete 12 consecutive cues in a ranked motion game', test:c=>c.games.some(s=>(metricsFromNotes(s.game,s.notes)?.bestStreak??0)>=12) },
+  { id: 'rounds50', name: 'Fifty rounds', how: 'Finish 50 ranked rounds', test:c=>c.games.length>=50 },
   { id: 'first', name: 'First steps', how: 'Finish your first game', test: (c) => c.games.length >= 1 },
   { id: 'explorer', name: 'Explorer', how: 'Complete Run and Slice', test: (c) => ['run','slice'].every(g=>c.games.some(s=>s.game===g)) },
   { id: 'century', name: 'Century', how: 'Earn 100 activity points in a day', test: (c) => summary(c.all, c.who, c.now).today >= 100 },
