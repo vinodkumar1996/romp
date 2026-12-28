@@ -7,11 +7,13 @@ import { CATEGORIES, GAME_CATEGORY, favoriteKey, filterLibrary, parseFavorites, 
 import { MOTION_GAMES, type GameId } from './game-catalog.ts';
 import { motionGame } from './motion-stage.tsx';
 import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
-import { normalizeFitness, prefsFor, renameFitness, isGame, stepSeconds, newStep, type WorkoutStep, type FitnessPrefs, type FitnessLog } from './fitness.ts';
+import { DataManager, PerformanceReport } from './data-ui.tsx';
+import { renameProfile } from './data-tools.ts';
+import { normalizeFitness, prefsFor, isGame, stepSeconds, newStep, type WorkoutStep, type FitnessPrefs, type FitnessLog } from './fitness.ts';
 import { TrackingControls } from './tracking-ui.tsx';
 import { settings } from './tracking-settings.ts';
 import { isAir, isLow, feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
-import { DAY_GOAL, load, save, storageStatus, summary, sessionHistory, sessionTotals, type Session } from './stats.ts';
+import { DAY_GOAL, load, save, replaceDb, storageStatus, summary, sessionHistory, sessionTotals, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
@@ -36,7 +38,7 @@ const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as con
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
 type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' | 'data' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -257,6 +259,7 @@ function Fps() {
 function App() {
   const video = useRef<HTMLVideoElement>(null);
   const libraryView=useRef<HTMLDivElement>(null);
+  const [dataFromStart,setDataFromStart]=useState(false);
   const [trackingFromStart,setTrackingFromStart] = useState(false);
   const [screen, setScreen] = useState<Screen>({ at: 'start' });
   const [error, setError] = useState('');
@@ -325,6 +328,14 @@ function App() {
   }, [shell, screen.at]);
 
   const update = (next: typeof db) => { save(next, sim); setStorageWarning(storageStatus.warning); setDb(next); };
+  const manageData=(next:typeof db)=>{
+    if(!replaceDb(next,db,sim)){setStorageWarning(storageStatus.warning);return false;}
+    setStorageWarning(storageStatus.warning);setDb(next);
+    const selected=name(0),other=name(1),first=Math.max(0,next.profiles.indexOf(selected)),second=next.profiles.indexOf(other);
+    setWho([first,second>=0&&second!==first?second:(first===0&&next.profiles.length>1?1:0)]);
+    if(next.profiles.length<2)chooseMode('solo');
+    setHistoryPlayer('');setSinceBreak(0);return true;
+  };
   const saveFitness = (p:FitnessPrefs) => {
     const f=normalizeFitness(db.fitness,db.profiles);
     update({...db,fitness:{...f,prefs:f.prefs.map(old=>old.who===p.who?p:old)}});
@@ -354,7 +365,7 @@ function App() {
   };
   const leaveRoutine=()=>{if(confirm('End this routine? Completed steps stay in your activity history.')){setWorkout(null);setWorkoutDone('Routine ended early.');go({at:'fitness'});}};
   useEffect(() => {
-    if (sim || screen.at === 'start' || (screen.at === 'tracking' && !feed.video)) return;
+    if (sim || screen.at === 'start' || ((screen.at === 'tracking'||screen.at==='data') && !feed.video)) return;
     let missingSince = 0;
     const timer = window.setInterval(() => {
       if (trackerStatus.error) {
@@ -432,8 +443,8 @@ function App() {
   const cycle = (slot: number) => setWho((w) => w.map((v, i) => (i === slot ? (v + 1) % db.profiles.length : v)));
   const rename = (slot: number) => {
     const old = name(slot), next = prompt('Name', old)?.trim();
-    if (!next || next === old || db.profiles.includes(next)) return;
-    update({ profiles: db.profiles.map((p) => (p === old ? next : p)), sessions: db.sessions.map((s) => (s.who === old ? { ...s, who: next } : s)), fitness:renameFitness(db.fitness,old,next) });
+    if (!next || next === old) return;
+    try{update(renameProfile(db,old,next));}catch(e){setError(e instanceof Error?e.message:'Could not rename player.');}
   };
 
   const visibleGames=filterLibrary(GAMES,n,query,category,favorites);
@@ -457,6 +468,7 @@ function App() {
           </div>
           <button className="primary giant" disabled={starting} onClick={start}>{starting ? 'Starting camera…' : 'Start'}</button>
           <p className="dim" role="status">{online?(offlineReady?'App shell saved on this device':'Online'):'Offline · camera models may need a previous online session'}</p>
+          <button disabled={starting} onClick={()=>{setDataFromStart(true);go({at:'data'});}}>Profiles and data</button>
           <button disabled={starting} onClick={()=>{setTrackingFromStart(true);go({at:'tracking'});}}>Camera and tracking settings</button>
           {error && <p className="error">{error}</p>}
         </div>
@@ -473,6 +485,7 @@ function App() {
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => {setWorkoutDone('');go({at:'fitness'});}}>Fitness</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
+            <button className="ghost" data-touch-only onClick={()=>{setDataFromStart(false);go({at:'data'});}}>Profiles &amp; data</button>
             </nav>
           </header>
           {fsNotice&&<p className="error" role="status">{fsNotice}</p>}
@@ -481,7 +494,7 @@ function App() {
           <div className="top">
             <div className="panel">
               <div className="seg">
-                {(Object.keys(MODES) as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}>{MODES[m]}</button>)}
+                {(Object.keys(MODES) as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} disabled={m!=='solo'&&db.profiles.length<2} onClick={() => chooseMode(m)}>{MODES[m]}</button>)}
               </div>
               {slots.map((i) => (
                 <div className="row profile-row" key={i}>
@@ -532,6 +545,10 @@ function App() {
       {screen.at==='home'&&<div className="library-scroll-controls" aria-label="Game library scrolling">
         <button aria-label="Scroll game library up" onClick={()=>libraryView.current?.scrollBy({top:-Math.max(180,innerHeight*.55),behavior:'auto'})}>↑</button>
         <button aria-label="Scroll game library down" onClick={()=>libraryView.current?.scrollBy({top:Math.max(180,innerHeight*.55),behavior:'auto'})}>↓</button>
+      </div>}
+      {screen.at==='data'&&<div className="screen tracking-screen data-screen">
+        <div className="row"><h1 className="grow">Profiles &amp; data</h1><span className="dim">{sim?'Simulation data only':'Real-camera data only'} · Touch or mouse controls</span><button className="ghost" onClick={()=>go({at:dataFromStart?'start':'home'})}>← Back</button></div>
+        <DataManager db={db} simulation={sim} initialPlayer={name(0)} onReplace={manageData} warning={storageWarning}/>
       </div>}
       {screen.at==='fitness' && <div className="screen tracking-screen fitness-screen">
         <div className="row"><h1 className="grow">Fitness</h1><span className="dim">Touch or mouse controls</span><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
@@ -689,6 +706,7 @@ function App() {
               </table>
             </div>
           </div>
+          <PerformanceReport db={db} initialPlayer={name(0)}/>
           {(()=>{
             const who=db.profiles.includes(historyPlayer)?historyPlayer:name(0), history=sessionHistory(db.sessions,who,historyGame), totals=sessionTotals(history);
             return <div className="panel session-history"><div className="row"><h2 className="grow">Session history</h2><label>Player <select value={who} onChange={e=>setHistoryPlayer(e.target.value)}>{db.profiles.map(p=><option key={p}>{p}</option>)}</select></label><label>Game <select value={historyGame} onChange={e=>setHistoryGame(e.target.value)}><option value="">All games</option>{GAMES.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label></div>
@@ -698,14 +716,14 @@ function App() {
           })()}
         </div>
       )}
-      {screen.at !== 'start' && screen.at !== 'tracking' && <Presence small={screen.at === 'play'} />}
-      {screen.at!=='fitness' && screen.at!=='workout' && !(workout && screen.at==='results') && ((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
+      {screen.at !== 'start' && screen.at !== 'tracking' && screen.at!=='data' && <Presence small={screen.at === 'play'} />}
+      {screen.at!=='data' && screen.at!=='fitness' && screen.at!=='workout' && !(workout && screen.at==='results') && ((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
     </Shell.Provider>
   );
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load',()=>{void navigator.serviceWorker.register('/sw.js').catch(()=>{});});
+  window.addEventListener('load',()=>{void navigator.serviceWorker.register('/sw.js').then(r=>r.update()).catch(()=>{});});
 }
 

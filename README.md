@@ -42,6 +42,31 @@ cached only after successful online requests, so first-time camera setup and unc
 assets may still require a connection. An app update installs in the background and activates when
 older app tabs are closed. Camera frames and progress records are not stored by the service worker.
 
+## Profiles, backups and reports
+
+Open **Profiles & data** from Start (no camera permission required) or the game library.
+Add, rename or delete individual profiles, preserving player-specific records on rename.
+Download a versioned JSON backup of profiles, ranked scores, XP, fitness goals, routines and
+activity history. Restore a backup only in its original mode (real camera or simulation).
+A validated restore preview shows affected data before a typed confirmation replaces it.
+The previous saved snapshot is retained locally before managed changes; if storage cannot
+retain that snapshot, the change is rejected. Raw invalid saves can also be downloaded for
+manual recovery. Download your own backup regularly: browser storage can be cleared, and
+the local recovery copy is only one previous snapshot, not a permanent backup. A stale tab
+cannot overwrite progress saved by another tab; export any in-memory progress before reloading.
+
+The ranked scores and fitness CSV exports support an optional player filter and neutralize
+spreadsheet formula strings. Backups include play and fitness data, not camera calibration,
+device settings or favorites. Import is limited to 5 MB, 50 profiles and 50,000 rows per list;
+invalid or cross-mode files are rejected without modifying the existing save.
+History-only resets retain profiles and routine preferences, while a complete play-data reset
+returns to the initial default profiles. These controls require explicit typed confirmation and
+are not operated by the hand cursor.
+
+In **Stats**, the performance report shows 7-, 30- or 90-day ranked activity points, measured
+game time, round counts and personal records grouped by game, stage and mode. Older untimed
+rounds are counted separately; practice does not affect ranked records.
+
 ## Build and develop
 
 Requires Node.js 22+ and Git.
