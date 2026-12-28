@@ -476,13 +476,13 @@ function App() {
         </div>
       )}
       {screen.at==='fitness' && <div className="screen tracking-screen fitness-screen">
-        <div className="row"><h1 className="grow">Fitness</h1><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
+        <div className="row"><h1 className="grow">Fitness</h1><span className="dim">Touch or mouse controls</span><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
         {workoutDone&&<p role="status">{workoutDone}</p>}{storageWarning&&<p role="status" className="error">{storageWarning}</p>}
         {breakDue()&&<div className="panel row"><p className="grow">Your play-time reminder is due. Take a break whenever you're ready.</p><button onClick={()=>startRoutine([newStep('rest')])}>Start break timer</button><button onClick={()=>setSinceBreak(0)}>Dismiss reminder</button></div>}
         <FitnessDashboard key={name(0)} who={name(0)} data={db.fitness} sessions={db.sessions} onSave={saveFitness} onStart={startRoutine} warning={storageWarning} simulation={sim}/>
       </div>}
       {screen.at==='workout' && workout && <div className="screen tracking-screen fitness-screen">
-        <div className="row"><h1 className="grow">{workout.who} · Routine</h1><button onClick={leaveRoutine}>End routine</button></div>
+        <div className="row"><h1 className="grow">{workout.who} · Routine</h1><span className="dim">Touch or mouse controls</span><button onClick={leaveRoutine}>End routine</button></div>
         {error&&<p className="error" role="alert">{error}</p>}
         {breakDue()&&<p className="dim" role="status">Break reminder: consider taking a recovery interval before the next game.</p>}
         <RoutineStep key={workout.index} step={workout.steps[workout.index]} index={workout.index} total={workout.steps.length} ready={ready()} onDone={()=>advanceRoutine()} onSkip={()=>advanceRoutine(true)} onPlay={()=>{const step=workout.steps[workout.index];const game=GAMES.find(g=>g.id===step.kind);if(game&&ready())play(game,1,step.kind==='slice'&&step.practice==='gentle'?'zen':'',step.practice);}}/>
@@ -641,7 +641,7 @@ function App() {
         </div>
       )}
       {screen.at !== 'start' && screen.at !== 'tracking' && <Presence small={screen.at === 'play'} />}
-      {((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
+      {screen.at!=='fitness' && screen.at!=='workout' && !(workout && screen.at==='results') && ((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
     </Shell.Provider>
   );
 }
