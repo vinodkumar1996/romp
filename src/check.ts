@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { assignSlots, frameClock, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
-import { summary, DAY_GOAL } from './stats.ts';
+import { summary, DAY_GOAL, parseDb, storageKey, load, save } from './stats.ts';
 import { STARS, STAGES, BADGES, badgesOf, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, unlockedStage, variantOf, xpOf } from './meta.ts';
 
 // A body: shoulders 0.1 apart (camera frame, aspect 1) centred at cx, wrists wherever we put them.
@@ -147,4 +147,29 @@ for (let day = 1; day <= 366; day++) {
   assert.ok(dailyChallenges(legacy, 'A', {}, now).filter((q) => q.id.endsWith(':variety')).every((q) => q.have === 0));
 }
 
+// Storage recovery and isolation.
+assert.deepEqual(parseDb(null).profiles, ['Player 1', 'Player 2', 'Guest']);
+assert.throws(() => parseDb('{'));
+assert.throws(() => parseDb(JSON.stringify({profiles: [], sessions: []})));
+assert.equal(parseDb(JSON.stringify({profiles: ['A'], sessions: [at(0, 30), null, { t: 'bad' }]})).sessions.length, 1);
+assert.notEqual(storageKey(false), storageKey(true));
+const fakeStorage = new Map<string, string>();
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: (k: string) => fakeStorage.get(k) ?? null,
+  setItem: (k: string, v: string) => { fakeStorage.set(k, v); },
+} });
+fakeStorage.set(storageKey(false), '{bad');
+assert.deepEqual(load().profiles, ['Player 1', 'Player 2', 'Guest']);
+assert.equal(fakeStorage.get(storageKey(false) + '.recovery'), '{bad');
+assert.ok(save({ profiles: ['Practice'], sessions: [] }, true));
+assert.equal(fakeStorage.get(storageKey(false)), '{bad');
+assert.deepEqual(load(true).profiles, ['Practice']);
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('full'); },
+} });
+assert.doesNotThrow(() => load());
+assert.equal(save({profiles: ['A'], sessions: []}), false);
+const varietyDays = Array.from({ length: 366 }, (_, i) => dailyChallenges([], 'A', {}, new Date(2026, 0, i + 1, 12).getTime())).filter(q => q.some(x => x.id.endsWith(':variety')));
+assert.ok(varietyDays.length > 0 && varietyDays.length < 366);
 console.log('ok');
+

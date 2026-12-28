@@ -208,6 +208,7 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     lastApply[i] = now;
     const lm = slots[i], F = filters[i], st = stand[i];
     pl.present = !!lm;
+    if (!lm) { pl.hands.forEach(h => { h.seen = false; h.vx = h.vy = 0; }); }
     if (!lm) return void ((prev[i] = null), (st.y = st.x = NaN), (st.ratio = 0), resetFilters(F));
 
     // The shoulder frame is smoothed harder than the hands: its noise is multiplied into every hand reading.
@@ -259,6 +260,7 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     const was = prev[i];
     if (was)
       for (const k of ENERGY_POINTS) {
+        if (!seen(lm[k]) || !seen(was[k])) continue;
         const d = Math.hypot((lm[k].x - was[k].x) * aspect, lm[k].y - was[k].y) / f.sw;
         if (d > tuning.energyDeadband && d < 1) pl.energy += d; // d >= 1 is a slot swap, not movement
       }
@@ -285,19 +287,60 @@ export const track = { lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, fra
 export const grip = { want: false, hand: 1, closed: false, curl: 0, seenAt: 0, busy: false }; // ms from camera frame to usable pose — shown next to the fps on the home screen
 
 export const feed = { video: null as HTMLVideoElement | null }; // the live camera element, for the Mirror look
-export async function startPose(video: HTMLVideoElement) {
-  feed.video = video;
-  if (landmarker || worker || sim) return sim ? startSim() : undefined;
-  // Standard camera capture; exposure and focus are managed by the browser.
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 720, frameRate: { ideal: 30 } } });
-  video.srcObject = stream;
-  const cam = stream.getVideoTracks()[0];
-  await video.play();
-  const settings = cam.getSettings();
-  track.camera = `${settings.width}×${settings.height} @${Math.round(settings.frameRate ?? 0)}`;
-  const model = `/models/pose_landmarker_${tuning.model}.task`;
-  if (!(await startWorker(video, model, cam).catch(() => false))) await startInline(video, model);
+export const trackerStatus = { error: '' };
+let cameraStream: MediaStream | null = null, partnerTrack: MediaStreamTrack | null = null;
+let callbackId = 0, generation = 0, lastReading = 0;
+let watchdog: ReturnType<typeof setInterval> | undefined;
+let startingWorker: Worker | null = null, cancelWorkerStart: (() => void) | null = null;
+let closeWaiting: (() => void) | null = null;
+export function stopPose() {
+  generation++;
+  clearInterval(watchdog);
+  if (callbackId && feed.video) feed.video.cancelVideoFrameCallback?.(callbackId);
+  callbackId = 0;
+  cancelWorkerStart?.(); cancelWorkerStart = null;
+  startingWorker?.terminate(); startingWorker = null;
+  worker?.terminate(); worker = undefined;
+  partner?.terminate(); partner = null;
+  partnerTrack?.stop(); partnerTrack = null;
+  closeWaiting?.(); closeWaiting = null;
+  landmarker?.close(); landmarker = undefined;
+  cameraStream?.getTracks().forEach(t => t.stop()); cameraStream = null; camTrack = null;
+  if (feed.video) { feed.video.pause(); feed.video.srcObject = null; }
+  feed.video = null;
+  cutout.bitmap?.close(); cutout.bitmap = null; cutout.ok = false;
+  for (const [i, player] of players.entries()) { player.present = false; player.hands.forEach(h => { h.seen = false; h.vx = h.vy = 0; }); prev[i] = null; resetFilters(filters[i]); stand[i].x = stand[i].y = NaN; }
+  grip.closed = grip.busy = false; grip.seenAt = 0;
 }
+function failTracker(message: string) { trackerStatus.error = message; stopPose(); }
+export async function startPose(video: HTMLVideoElement) {
+  trackerStatus.error = '';
+  if (sim) { if (!simStarted) { simStarted = true; startSim(); } return; }
+  if (cameraStream) return;
+  const epoch = ++generation;
+  feed.video = video;
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and a supported browser');
+  if (!video.requestVideoFrameCallback) throw new Error('This browser does not support camera frame callbacks. Update Chrome and retry.');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 720, frameRate: { ideal: 30 } } });
+    if (epoch !== generation) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera startup cancelled'); }
+    cameraStream = stream; video.srcObject = stream;
+    const cam = stream.getVideoTracks()[0];
+    cam.addEventListener('ended', () => { if (epoch === generation) failTracker('Camera disconnected. Reconnect the camera and Start again.'); }, { once: true });
+    await video.play();
+    const settings = cam.getSettings();
+    track.camera = `${settings.width}×${settings.height} @${Math.round(settings.frameRate ?? 0)}`;
+    const model = `/models/pose_landmarker_${tuning.model}.task`;
+    if (!(await startWorker(video, model, cam).catch(() => false))) {
+      if (epoch !== generation) throw new Error('Camera startup cancelled');
+      await startInline(video, model);
+    }
+    if (epoch !== generation) throw new Error('Camera startup cancelled');
+    lastReading = performance.now();
+    watchdog = setInterval(() => { if (!document.hidden && performance.now() - lastReading > 8000) failTracker('Tracking stopped responding. Start again to reconnect.'); }, 1000);
+  } catch (err) { if (epoch === generation) stopPose(); throw err; }
+}
+let simStarted = false;
 
 // Not in TypeScript's DOM library yet.
 declare const MediaStreamTrackProcessor: undefined | (new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream });
@@ -327,21 +370,26 @@ export function frameClock() {
 let worker: Worker | undefined;
 async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
-  const w = new Worker(new URL('./pose.worker.ts', import.meta.url));
+  const epoch = generation, w = startingWorker = new Worker(new URL('./pose.worker.ts', import.meta.url));
   const ready = await new Promise<string | null>((resolve) => {
-    const giveUp = setTimeout(() => resolve(null), 25000);
-    w.onerror = () => resolve(null);
-    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve(e.data.type === 'ready' ? e.data.delegate : null));
+    const finish = (value: string | null) => { clearTimeout(giveUp); resolve(value); };
+    const giveUp = setTimeout(() => finish(null), 25000);
+    cancelWorkerStart = () => finish(null);
+    w.onerror = () => finish(null);
+    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && finish(e.data.type === 'ready' ? e.data.delegate : null);
     w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers });
   });
-  if (!ready) return w.terminate(), false;
+  startingWorker = null; cancelWorkerStart = null;
+  if (!ready || epoch !== generation) return w.terminate(), false;
   worker = w;
+  w.onerror = () => { if (epoch === generation) failTracker('Tracking worker failed. Start again to reconnect.'); };
   camTrack = cam;
   perf.delegate = `${ready} worker`;
   if (cutout.asked) w.postMessage({ type: 'cut', on: true });
 
   const clock = frameClock();
   let busy = false, last = performance.now(), sent = 0, lastCam = 0, copying = false, aspect = 16 / 9, waiting: { bitmap: ImageBitmap; t: number } | null = null;
+  closeWaiting = () => { waiting?.bitmap.close(); waiting = null; };
   const send = (frame: { bitmap: ImageBitmap; t: number }) => {
     busy = true;
     sent = frame.t = Math.max(sent + 1, frame.t); // the model wants strictly increasing timestamps
@@ -349,7 +397,8 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   };
   w.onmessage = (e) => {
     const m = e.data;
-    if (m.type === 'nostream') return void (copying = true, track.frames = 'copied');
+    if (m.type === 'failed') return failTracker('Tracking worker failed. Start again to reconnect.');
+    if (m.type === 'nostream') { copying = true; track.frames = 'copied'; worker?.postMessage({ type: 'half', seat: -1 }); worker?.postMessage({ type: 'players', n: nPlayers }); partner?.terminate(); partner = null; partnerTrack?.stop(); partnerTrack = null; return; }
     if (m.type === 'hand') {
       grip.busy = false;
       if (!m.found) return;
@@ -359,6 +408,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
       return;
     }
     if (m.type !== 'pose') return;
+    lastReading = performance.now();
     busy = false;
     if (waiting) { send(waiting); waiting = null; }
     const now = performance.now(), t = m.ts === undefined ? m.t : clock.time(m.ts, m.arrived);
@@ -393,20 +443,22 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   // speed estimate and the age of each reading — not the jittery moment the callback ran.
   // On the direct route this callback only keeps the clock; on the copy route it also lifts the frame out.
   const tick = async (now: number, meta?: VideoFrameCallbackMetadata) => {
-    video.requestVideoFrameCallback(tick);
+    if (epoch !== generation) return;
+    callbackId = video.requestVideoFrameCallback(tick);
     track.camFps += (1000 / Math.max(1, now - lastCam) - track.camFps) * 0.1;
     lastCam = now;
     if (meta?.captureTime) clock.saw(meta.captureTime);
     if (!copying) return;
     const t0 = performance.now(), bitmap = await createImageBitmap(video).catch(() => null);
     if (!bitmap) return;
+    if (epoch !== generation) { bitmap.close(); return; }
     track.grabMs += (performance.now() - t0 - track.grabMs) * 0.1;
     const frame = { bitmap, t: meta?.captureTime ?? now };
     if (!busy) return send(frame);
     waiting?.bitmap.close();
     waiting = frame;
   };
-  video.requestVideoFrameCallback(tick);
+  callbackId = video.requestVideoFrameCallback(tick);
   return true;
 }
 
@@ -419,15 +471,19 @@ const SIDES = [{ x0: 0.42, w: 0.58 }, { x0: 0, w: 0.58 }]; // raw picture: seat 
 function pairUp(on: boolean) {
   worker?.postMessage(on ? { type: 'half', seat: 0, ...SIDES[0] } : { type: 'half', seat: -1 });
   worker?.postMessage({ type: 'players', n: 1 });
-  if (!on) return void partner?.postMessage({ type: 'idle', on: true });
+  if (!on) { partner?.terminate(); partner = null; partnerTrack?.stop(); partnerTrack = null; return; }
   if (partner) return void partner.postMessage({ type: 'idle', on: false });
   if (!camTrack || typeof MediaStreamTrackProcessor !== 'function') return;
   const w = (partner = new Worker(new URL('./pose.worker.ts', import.meta.url))), clock = frameClock();
   let last = performance.now();
+  const partnerFailed = () => { if (partner !== w) return; players[1].present = false; w.terminate(); partner = null; partnerTrack?.stop(); partnerTrack = null; worker?.postMessage({ type: 'half', seat: -1 }); worker?.postMessage({ type: 'players', n: nPlayers }); };
+  w.onerror = partnerFailed;
   w.onmessage = (e) => {
     const m = e.data;
+    if (m.type === 'failed' || m.type === 'nostream') { partnerFailed(); return; }
     if (m.type === 'ready') {
-      const { readable } = new MediaStreamTrackProcessor({ track: camTrack!.clone(), maxBufferSize: 1 });
+      partnerTrack = camTrack!.clone();
+      const { readable } = new MediaStreamTrackProcessor({ track: partnerTrack, maxBufferSize: 1 });
       w.postMessage({ type: 'half', seat: 1, ...SIDES[1] });
       w.postMessage({ type: 'stream', readable }, [readable as unknown as Transferable]);
       track.partner = m.delegate;
@@ -469,17 +525,20 @@ async function startInline(video: HTMLVideoElement, model: string) {
   const make = (delegate: 'GPU' | 'CPU') =>
     PoseLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numPoses: nPlayers })
       .then((l) => ((perf.delegate = `${delegate} inline`), l));
-  landmarker = await make('GPU').catch(() => make('CPU'));
+  const epoch = generation, modelInstance = await make('GPU').catch(() => make('CPU'));
+  if (epoch !== generation) { modelInstance.close(); throw new Error('Camera startup cancelled'); }
+  landmarker = modelInstance;
   let last = performance.now();
   const tick = () => {
+    if (epoch !== generation || !landmarker) return;
     const now = performance.now();
-    apply(landmarker!.detectForVideo(video, now).landmarks, video.videoWidth / video.videoHeight, now);
+    try { apply(landmarker.detectForVideo(video, now).landmarks, video.videoWidth / video.videoHeight, now); lastReading = now; } catch { failTracker('Tracking stopped. Start again to reconnect.'); return; }
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
     track.lag += (performance.now() - now - track.lag) * 0.1;
     last = now;
-    video.requestVideoFrameCallback(tick);
+    callbackId = video.requestVideoFrameCallback(tick);
   };
-  video.requestVideoFrameCallback(tick);
+  callbackId = video.requestVideoFrameCallback(tick);
 }
 
 // ?sim — the mouse is everyone's right hand; arrows jump/crouch/lean; A / D raise the left / right hand; F closes the fist.
@@ -536,3 +595,4 @@ function startSim() {
     if (performance.now() - lastMove > 60) for (const pl of players) pl.hands[1] = { ...pl.hands[1], vx: 0, vy: 0, t: performance.now() };
   }, 30);
 }
+

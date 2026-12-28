@@ -75,7 +75,7 @@ export type Challenge = { id: string; text: string; goal: number; have: number; 
 export function dailyChallenges(all: Session[], who: string, names: Record<string, string>, now = Date.now()): Challenge[] {
   const day = dayOf(now), today = mine(all, who).filter((s) => dayOf(s.t) === day && !s.game.startsWith('bonus:'));
   let seed = [...day].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-  const roll = (n: number) => (seed = (seed * 1664525 + 1013904223) >>> 0) % n;
+  const roll = (n: number) => Math.floor((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32 * n);
   const ids = Object.keys(STARS), gameA = ids[roll(ids.length)], gameB = ids[roll(ids.length)], pts = [60, 90, 120][roll(3)];
   const list: [string, string, number, number][] = [
     [`pts${pts}`, `Earn ${pts} activity points`, pts, today.reduce((a, s) => a + s.points, 0)],
@@ -86,3 +86,4 @@ export function dailyChallenges(all: Session[], who: string, names: Record<strin
   ];
   return list.map(([id, text, goal, have]) => ({ id: `${day}:${id}`, text, goal, have: Math.min(goal, have), done: have >= goal }));
 }
+
