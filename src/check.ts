@@ -1,3 +1,4 @@
+import { CATEGORIES, GAME_CATEGORY, filterLibrary, favoriteKey, parseFavorites } from "./library-ui.ts";
 import { GAME_IDS, MOTION_GAMES } from './game-catalog.ts';
 import { cueAt, duration, period, freshPlayer, stepPlayer, closeCue, type Input } from './motion-core.ts';
 import { normalizeFitness, normalizePrefs, defaultSteps, stepSeconds, renameFitness, fitnessReport, timerRemaining } from "./fitness.ts";
@@ -283,3 +284,18 @@ assert.equal(fitnessReport([],allFitness,'A',7,fnow).play,240);
 assert.equal(allFitness.logs.length,8);
 console.log('ok');
 
+
+// Phase 6: catalog filters and storage isolation.
+const library=[{id:'run' as const,name:'Run',blurb:'Lean and jump',maxPlayers:1},...MOTION_GAMES.map(g=>({...g,maxPlayers:2}))];
+assert.equal(new Set(Object.keys(GAME_CATEGORY)).size,GAME_IDS.length);
+for(const id of GAME_IDS)assert.ok(CATEGORIES.includes(GAME_CATEGORY[id]));
+assert.deepEqual(parseFavorites('["beacon","beacon","bad",null,"run"]'),['beacon','run']);
+assert.deepEqual(parseFavorites('invalid'),[]);
+assert.deepEqual(parseFavorites('{}'),[]);
+assert.notEqual(favoriteKey(false),favoriteKey(true));
+assert.deepEqual(filterLibrary(library,1,'  ECHO  grid ','All',[]).map(g=>g.id),['echo']);
+assert.deepEqual(filterLibrary(library,1,'','Favorites',['run','beacon']).map(g=>g.id),['run','beacon']);
+assert.deepEqual(filterLibrary(library,2,'','Favorites',['run','beacon']).map(g=>g.id),['beacon']);
+assert.equal(filterLibrary(library,1,'impossible','All',[]).length,0);
+assert.deepEqual(filterLibrary(library,1,'','Memory',[]).map(g=>g.id),['echo']);
+console.log('library filters ok');
