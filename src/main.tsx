@@ -348,6 +348,7 @@ function App() {
           <Logo huge />
           <h2>Romp Demo · Run and Slice</h2>
           <p className="dim">Two motion games with basic camera tracking.</p>
+          <p className="dim">Unofficial personal-use fork. Original project: @yem.cube on Instagram.</p>
           <div className="row" style={{ justifyContent: 'center' }}>
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
           </div>
