@@ -1,3 +1,4 @@
+import { normalizeFitness, normalizePrefs, defaultSteps, stepSeconds, renameFitness, fitnessReport, timerRemaining } from "./fitness.ts";
 import { practiceRules, gameplaySeconds, roundPoints, canResume, startLives, loseLife, eliminated } from "./gameplay.ts";
 import { sessionHistory, sessionTotals } from "./stats.ts";
 import { normalizeSettings, defaults, cameraConstraints, gain, percentile, neutralFrom, reachFrom, slowStreak } from "./tracking-settings.ts";
@@ -219,5 +220,32 @@ assert.equal(migrated.sessions[2].seconds,undefined);
 assert.equal(sessionHistory(migrated.sessions,"A","run").length,2);
 assert.equal(sessionTotals(migrated.sessions).seconds,75);
 assert.equal(sessionTotals(migrated.sessions).counted,1);
+// Phase 4: safe fitness data migration, local-calendar reports, practice separation, timer controls.
+const fnow=new Date(2026,11,28,12).getTime();
+const fdata=normalizeFitness({prefs:[{who:"A",goalMinutes:-2,goalDays:8,remindMinutes:0,steps:[{kind:"slice",seconds:9999,practice:"gentle"}]}],logs:[{who:"A",t:fnow,kind:"slice",seconds:30,points:2},{who:"A",t:fnow,kind:"rest",seconds:60,points:0},{who:"A",t:fnow,kind:"warmup",seconds:45,points:0},{who:"A",t:fnow,kind:"routine",seconds:0,points:0},{who:"other",t:fnow,kind:"run",seconds:99},{who:"A",t:fnow,kind:"bad",seconds:10}]},["A"]);
+assert.equal(fdata.prefs[0].goalMinutes,10);
+assert.equal(fdata.prefs[0].goalDays,3);
+assert.equal(fdata.prefs[0].remindMinutes,0);
+assert.equal(stepSeconds(fdata.prefs[0].steps[0]),30);
+assert.equal(fdata.logs.length,4);
+assert.equal(normalizePrefs({steps:[]},"A").steps.length,defaultSteps().length);
+assert.equal(renameFitness(fdata,"A","B")!.logs[0].who,"B");
+const fr=fitnessReport([{who:"A",t:fnow,game:"run",seconds:75,points:10},{who:"A",t:fnow,game:"slice",points:1},{who:"A",t:fnow+86400000,game:"run",seconds:100,points:5},{who:"A",t:fnow,game:"bonus:x",seconds:100,points:9}],fdata,"A",7,fnow);
+assert.equal(fr.play,105);
+assert.equal(fr.activeDays,1);
+assert.equal(fr.untimed,1);
+assert.equal(fr.rest,60);
+assert.equal(fr.guided,45);
+assert.equal(fr.routines,1);
+assert.equal(fr.points,13);
+assert.equal(fr.ranked,2);
+assert.equal(fr.practice,1);
+assert.equal(fitnessReport([],fdata,"A",30,fnow).daily.length,30);
+assert.equal(timerRemaining(2000,500,true,false),1500);
+assert.equal(timerRemaining(2000,500,true,true),2000);
+assert.equal(timerRemaining(2000,500,false,false),2000);
+assert.equal(timerRemaining(2000,3000,true,false),0);
+assert.equal(parseDb(JSON.stringify({profiles:["A"],sessions:[],fitness:fdata})).fitness!.logs.length,4);
+assert.equal(parseDb(JSON.stringify({profiles:["A"],sessions:[]})).fitness,undefined);
 console.log('ok');
 

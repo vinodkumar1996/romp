@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
+import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
+import { normalizeFitness, prefsFor, renameFitness, isGame, stepSeconds, newStep, type WorkoutStep, type FitnessPrefs, type FitnessLog } from './fitness.ts';
 import { TrackingControls } from './tracking-ui.tsx';
 import { settings } from './tracking-settings.ts';
 import { isAir, isLow, feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
@@ -30,7 +32,7 @@ const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as con
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
 type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -260,8 +262,12 @@ function App() {
   const [gameReady,setGameReady]=useState(false);
   const [historyPlayer,setHistoryPlayer]=useState('');
   const [historyGame,setHistoryGame]=useState('');
+  const [workout,setWorkout]=useState<{who:string;steps:WorkoutStep[];index:number;skipped:number}|null>(null);
+  const [sinceBreak,setSinceBreak]=useState(0);
+  const [workoutDone,setWorkoutDone]=useState('');
+
   const [,presenceTick]=useState(0);
-  useEffect(()=>{if(screen.at!=='brief' && screen.at!=='next' && screen.at!=='results' && !(screen.at==='play' && paused))return;const id=setInterval(()=>presenceTick(v=>v+1),400);return()=>clearInterval(id);},[screen.at,paused]);
+  useEffect(()=>{if(screen.at!=='brief' && screen.at!=='next' && screen.at!=='results' && screen.at!=='workout' && !(screen.at==='play' && paused))return;const id=setInterval(()=>presenceTick(v=>v+1),400);return()=>clearInterval(id);},[screen.at,paused]);
   const ready = ()=>canResume(players.map(p=>p.present),n,sim,document.hidden);
   const name = (slot: number) => db.profiles[who[slot]] ?? db.profiles[0];
 
@@ -281,13 +287,41 @@ function App() {
   }, [shell, screen.at]);
 
   const update = (next: typeof db) => { save(next, sim); setStorageWarning(storageStatus.warning); setDb(next); };
+  const saveFitness = (p:FitnessPrefs) => {
+    const f=normalizeFitness(db.fitness,db.profiles);
+    update({...db,fitness:{...f,prefs:f.prefs.map(old=>old.who===p.who?p:old)}});
+  };
+  const addFitness = (logs:FitnessLog[]) => {
+    const f=normalizeFitness(db.fitness,db.profiles);
+    update({...db,fitness:{...f,logs:[...f.logs,...logs]}});
+  };
+  const breakDue=()=>{const m=prefsFor(db.fitness,name(0)).remindMinutes;return m>0&&sinceBreak>=m*60;};
+  const startRoutine=(steps:WorkoutStep[])=>{
+    chooseMode('solo');setWorkoutDone('');setWorkout({who:name(0),steps:steps.map(s=>({...s})),index:0,skipped:0});go({at:'workout'});
+  };
+  const advanceRoutine=(skipped=false,alreadyLogged=false)=>{
+    if(!workout)return;
+    const step=workout.steps[workout.index],logs:FitnessLog[]=[];
+    const skippedCount=workout.skipped+(skipped?1:0),next=workout.index+1;
+    if(!skipped&&!alreadyLogged&&!isGame(step)){
+      logs.push({who:workout.who,t:Date.now(),kind:step.kind,seconds:stepSeconds(step),points:0});
+      if(step.kind==='rest')setSinceBreak(0);
+    }
+    if(next>=workout.steps.length){
+      if(!skippedCount && workout.steps.some(isGame))logs.push({who:workout.who,t:Date.now(),kind:'routine',seconds:0,points:0});
+      setWorkoutDone(skippedCount?'Routine ended · '+skippedCount+' step(s) skipped.':'Routine finished. Completed steps recorded.');
+      setWorkout(null);go({at:'fitness'});
+    }else{setWorkout({...workout,index:next,skipped:skippedCount});go({at:'workout'});}
+    if(logs.length)addFitness(logs);
+  };
+  const leaveRoutine=()=>{if(confirm('End this routine? Completed steps stay in your activity history.')){setWorkout(null);setWorkoutDone('Routine ended early.');go({at:'fitness'});}};
   useEffect(() => {
     if (sim || screen.at === 'start' || (screen.at === 'tracking' && !feed.video)) return;
     let missingSince = 0;
     const timer = window.setInterval(() => {
       if (trackerStatus.error) {
         stopPose(); setPaused(false); setPauseReason(''); setError(trackerStatus.error || 'Camera disconnected. Reconnect and start again.');
-        setScreen({ at: 'start' }); return;
+        setWorkout(null);setScreen({ at: 'start' }); return;
       }
       if (screen.at !== 'play' || paused) { missingSince = 0; return; }
       const now = performance.now();
@@ -299,7 +333,7 @@ function App() {
     document.addEventListener('visibilitychange', hidden);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', hidden); };
   }, [screen.at, n, paused, shell]);
-  useEffect(() => { const stop = () => { if (!sim) stopPose(); }; const restore = (e: PageTransitionEvent) => { if (e.persisted && !sim) { setPaused(false); setScreen({ at: 'start' }); setError('Camera was stopped while away. Press Start to reconnect.'); } }; window.addEventListener('pagehide', stop); window.addEventListener('pageshow', restore); return () => { window.removeEventListener('pagehide', stop); window.removeEventListener('pageshow', restore); stop(); }; }, []);
+  useEffect(() => { const stop = () => { if (!sim) stopPose(); }; const restore = (e: PageTransitionEvent) => { if (e.persisted && !sim) { setPaused(false); setWorkout(null); setScreen({ at: 'start' }); setError('Camera was stopped while away. Press Start to reconnect.'); } }; window.addEventListener('pagehide', stop); window.addEventListener('pageshow', restore); return () => { window.removeEventListener('pagehide', stop); window.removeEventListener('pageshow', restore); stop(); }; }, []);
 
   const go = (s: Screen) => {
     if (s.at === 'play') { setRoundId(v=>v+1); setGameReady(false); setError(''); setPauseReason(''); setPaused(false); energy0.current = players.map((p) => p.energy); }
@@ -331,7 +365,8 @@ function App() {
     const scores = [...run.scores, ...gameScores], points = [...run.points, ...earned], notes = [...run.notes, ...gameScores.map((_, i) => gameNotes[i] ?? [])];
     if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes, seconds });
 
-    if (run.practice) { go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
+    setSinceBreak(v=>v+(mode==='turns'?seconds.reduce((a,b)=>a+b,0):Math.max(0,...seconds)));
+    if (run.practice) { addFitness(scores.map((_,i)=>({who:name(i),t:Date.now(),kind:run.game.id as 'run'|'slice',seconds:seconds[i],points:points[i]}))); go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
     // Book the round one player at a time, comparing each player's progress before and after their own row lands.
     const t = Date.now(), id = run.game.id;
     let sessions = db.sessions;
@@ -362,7 +397,7 @@ function App() {
   const rename = (slot: number) => {
     const old = name(slot), next = prompt('Name', old)?.trim();
     if (!next || next === old || db.profiles.includes(next)) return;
-    update({ profiles: db.profiles.map((p) => (p === old ? next : p)), sessions: db.sessions.map((s) => (s.who === old ? { ...s, who: next } : s)) });
+    update({ profiles: db.profiles.map((p) => (p === old ? next : p)), sessions: db.sessions.map((s) => (s.who === old ? { ...s, who: next } : s)), fitness:renameFitness(db.fitness,old,next) });
   };
 
   const slots = mode === 'solo' ? [0] : [0, 1];
@@ -396,6 +431,7 @@ function App() {
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
             <button className="ghost" onClick={() => {setTrackingFromStart(false);go({ at: 'tracking' });}}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
+            <button className="ghost" onClick={() => {setWorkoutDone('');go({at:'fitness'});}}>Fitness</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
           </div>
           {storageWarning && <p className="error" role="status">{storageWarning}</p>}
@@ -439,6 +475,18 @@ function App() {
           </div>
         </div>
       )}
+      {screen.at==='fitness' && <div className="screen tracking-screen fitness-screen">
+        <div className="row"><h1 className="grow">Fitness</h1><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
+        {workoutDone&&<p role="status">{workoutDone}</p>}{storageWarning&&<p role="status" className="error">{storageWarning}</p>}
+        {breakDue()&&<div className="panel row"><p className="grow">Your play-time reminder is due. Take a break whenever you're ready.</p><button onClick={()=>startRoutine([newStep('rest')])}>Start break timer</button><button onClick={()=>setSinceBreak(0)}>Dismiss reminder</button></div>}
+        <FitnessDashboard key={name(0)} who={name(0)} data={db.fitness} sessions={db.sessions} onSave={saveFitness} onStart={startRoutine} warning={storageWarning} simulation={sim}/>
+      </div>}
+      {screen.at==='workout' && workout && <div className="screen tracking-screen fitness-screen">
+        <div className="row"><h1 className="grow">{workout.who} · Routine</h1><button onClick={leaveRoutine}>End routine</button></div>
+        {error&&<p className="error" role="alert">{error}</p>}
+        {breakDue()&&<p className="dim" role="status">Break reminder: consider taking a recovery interval before the next game.</p>}
+        <RoutineStep key={workout.index} step={workout.steps[workout.index]} index={workout.index} total={workout.steps.length} ready={ready()} onDone={()=>advanceRoutine()} onSkip={()=>advanceRoutine(true)} onPlay={()=>{const step=workout.steps[workout.index];const game=GAMES.find(g=>g.id===step.kind);if(game&&ready())play(game,1,step.kind==='slice'&&step.practice==='gentle'?'zen':'',step.practice);}}/>
+      </div>}
       {screen.at === 'brief' && (() => {
         const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = screen.practice ? STAGES : open(game, screen.mode);
         return (
@@ -483,7 +531,7 @@ function App() {
           </div>
         );
       })()}
-      {screen.at === 'play' && <screen.game.Play key={roundId} n={n} practice={screen.practice} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={screen.practice ? 0 : bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onReady={()=>setGameReady(true)} onEnd={(scores, notes, seconds) => finish(screen, scores, notes, seconds)} onError={(message) => { resume(); setError(message); go({ at: 'home' }); }} />}
+      {screen.at === 'play' && <screen.game.Play key={roundId} n={n} practice={screen.practice} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={screen.practice ? 0 : bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onReady={()=>setGameReady(true)} onEnd={(scores, notes, seconds) => finish(screen, scores, notes, seconds)} onError={(message) => { resume(); setError(message); go({ at: workout?'workout':'home' }); }} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
           <div className="panel">
@@ -492,7 +540,7 @@ function App() {
             <div className="row" style={{ justifyContent: 'center' }}>
               <button className="primary" disabled={!ready()} onClick={()=>{if(ready())resume();}}>Keep playing</button>
               <button disabled={!ready()||!gameReady} onClick={()=>{if(ready()&&gameReady){resume();go({...screen,at:'play'});}}}>Restart turn</button>
-              <button onClick={() => { resume(); go({ at: 'home' }); }}>Back to home</button>
+              <button onClick={() => { resume(); go({ at: workout?'workout':'home' }); }}>{workout?'Return to routine':'Back to home'}</button>
             </div>
           </div>
         </div>
@@ -518,7 +566,7 @@ function App() {
                   <p className="score num"><CountUp to={score} /></p>
                   {!screen.practice && <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>}
                   {screen.notes[i]?.length > 0 && <p className="dim num notes">{screen.notes[i].join(' · ')}</p>}
-                  <p className="num">{screen.seconds[i]}s active · {screen.points[i]} activity points{!screen.practice && ` · +${r.xp} XP`}</p>{screen.practice && <p className="dim">Practice result — not saved to rankings.</p>}
+                  <p className="num">{screen.seconds[i]}s active · {screen.points[i]} activity points{!screen.practice && ` · +${r.xp} XP`}</p>{screen.practice && <p className="dim">Practice activity recorded separately; not saved to rankings.</p>}
                   <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
                   {r.newBest && <p className="toast gold" style={vars({ '--i': toast++ })}>🏆 New best!</p>}
                   {r.levelUp > 0 && <p className="toast pink" style={vars({ '--i': toast++ })}>⬆️ Level up! You are level {r.levelUp}</p>}
@@ -529,10 +577,12 @@ function App() {
               );
             })}
           </div>
+          {breakDue()&&<p role="status" className="dim">Play-time reminder: take a recovery break when ready.</p>}
           <div className="row" style={{ justifyContent: 'center' }}>
+            {workout?<button className="primary" onClick={()=>advanceRoutine(false,true)}>Continue routine</button>:<>
             <button className="primary" disabled={!ready()} onClick={() => play(screen.game, screen.stage, screen.mode,screen.practice)}>Play again</button>
             {screen.stage < (screen.practice?STAGES:open(screen.game, screen.mode)) && <button disabled={!ready()} onClick={() => play(screen.game, screen.stage + 1, screen.mode,screen.practice)}>Next stage →</button>}
-            <button onClick={() => go({ at: 'home' })}>Home</button>
+            <button onClick={() => go({ at: 'home' })}>Home</button><button onClick={()=>go({at:'fitness'})}>Fitness</button></>}
           </div>
         </div>
       )}
