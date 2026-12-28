@@ -3,6 +3,7 @@
 // Two runners side by side share one obstacle sequence, so together-play is a fair race. Lean + vertical only: compact.
 import type { AnimTrack, Asset, ContainerResource, Entity, MeshInstance, StandardMaterial } from 'playcanvas';
 import { isAir, isLow, players } from '../pose.ts';
+import { practiceRules } from '../gameplay.ts';
 import { hardness } from '../meta.ts';
 import { boundsOf, color, fitted, flat, glowLook, ground, instanced, instantiate, lit, node, own, shade, shapes, show, sky, type View } from '../engine.ts';
 import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
@@ -19,8 +20,9 @@ const HINT: Partial<Record<Kind, string>> = { barrels: 'Jump!', beam: 'Duck!', c
 
 export const view: View = { position: [0, 4.4, 8.5], fov: 55, near: 0.1, far: 140, lookAt: [0, 1.6, -12] };
 
-export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
-  const hard = hardness(stage), theme = stage >= 3 ? CITY : FOREST;
+export default async function runGame({ n, stage, practice, onEnd, hud, scene }: Game) {
+  const drill = practiceRules(practice), length = drill?.seconds ?? ROUND;
+  const hard = hardness(stage) * (drill?.pace ?? 1), theme = stage >= 3 ? CITY : FOREST;
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
   // The world: a real sky behind (sun, clouds and hills — or stars, a moon and a lit skyline for the city stages), a
   // ground drawn in one shader (mown grass or paving, asphalt, lane lines, kerbs), and haze the colour of the horizon.
@@ -101,8 +103,8 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
   const things: Thing[][] = Array.from({ length: n }, () => []), look = { x: 0, y: 0 };
 
   const bursts = makeBursts(scene.root);
-  const g = { dist: 0, nextRow: 30, row: 0, step: 0, scores: [0, 0], combo: [0, 0], hurt: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
-  const tick = round(hud, ROUND, () => { music.stop(); onEnd(g.scores.slice(0, n).map(Math.round)); });
+  const g = { dist: 0, nextRow: 30, row: 0, step: 0, scores: [0, 0], cleared: [0, 0], missed: [0, 0], coins: [0, 0], combo: [0, 0], hurt: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
+  const tick = round(hud, length, () => { music.stop(); onEnd(g.scores.slice(0, n).map(Math.round), Array.from({length:n},(_,p)=>[g.cleared[p]+' obstacles cleared',g.missed[p]+' missed',g.coins[p]+' coins'])); });
   music.start('run');
 
   const spawn = (t: number) => {
@@ -126,9 +128,9 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
   return (rawDt: number) => {
     const dt = Math.min(rawDt, 0.05), t = tick(rawDt);
     if (t === null) return;
-    const speed = (13 + 9 * Math.max(0, t / ROUND)) * hard, move = speed * dt;
+    const speed = (13 + 9 * Math.max(0, t / length)) * hard, move = speed * dt;
     g.dist += move;
-    if (t >= 0 && g.dist > g.nextRow) { g.nextRow = g.dist + Math.max(11, 24 - 8 * (t / ROUND)) / Math.sqrt(hard) + 4; spawn(t); }
+    if (t >= 0 && g.dist > g.nextRow) { g.nextRow = g.dist + Math.max(11, 24 - 8 * (t / length)) / Math.sqrt(hard) + 4; spawn(t); }
     if ((g.step -= dt) < 0) { g.step = 3.4 / speed; sfx('footstep_concrete', { vol: 0.25 }); }
 
     for (let p = 0; p < n; p++) {
@@ -175,7 +177,7 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
             if (magnet) c.setLocalPosition(at.x + (R.x - at.x) * Math.min(1, dt * 10), at.y, at.z); // coins swing toward you
             if (pl.present && Math.abs(cz) < 0.9 && (magnet || th.lanes[0] === inLane) && !air) {
               c.enabled = false;
-              g.scores[p] += 10 * (g.double[p] > t ? 2 : 1);
+              g.coins[p]++; g.scores[p] += 10 * (g.double[p] > t ? 2 : 1);
               hitSound('pepSound', th.taken.push(true), 0.5);
               bursts.burst(trackX(p) + R.x, 1.1, 0, '#fde047', 6, 4);
             }
@@ -196,10 +198,10 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
           if (th.z >= WINDOW && !th.taken.length) {
             th.taken.push(true);
             if (!pl.present) { /* nobody running on this track */ }
-            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); hitSound('phaseJump', g.combo[p], 0.35); }
-            else if (g.shield[p]) { g.shield[p] = false; sfx('impactGlass_heavy'); bursts.burst(trackX(p) + R.x, 1.2, 0, '#f472b6', 40, 10); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
+            else if (th.cleared) { g.cleared[p]++; g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); hitSound('phaseJump', g.combo[p], 0.35); }
+            else if (g.shield[p]) { g.missed[p]++; g.shield[p] = false; sfx('impactGlass_heavy'); bursts.burst(trackX(p) + R.x, 1.2, 0, '#f472b6', 40, 10); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
             else {
-              g.combo[p] = 0; g.hurt[p] = 0.5;
+              g.missed[p]++; g.combo[p] = 0; g.hurt[p] = 0.5;
               sfx(th.kind === 'beam' ? 'impactMetal_heavy' : 'impactWood_heavy'); hud.shake(); hud.flash('#ef4444'); hitStop(110);
               bursts.burst(trackX(p) + R.x, 1.2, 0, th.kind === 'beam' ? '#22d3ee' : '#b45309', 40, 11); // the obstacle goes to splinters
               th.obj.enabled = false;
@@ -211,13 +213,13 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
       things[p] = list.filter((th) => th.live);
       g.hurt[p] = Math.max(0, g.hurt[p] - dt);
       const power = g.magnet[p] > t ? `Magnet ${Math.ceil(g.magnet[p] - t)}s` : g.double[p] > t ? `Double ${Math.ceil(g.double[p] - t)}s` : '';
-      hud.p('h', p, g.said[p].until > t ? g.said[p].text : t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
+      hud.p('h', p, g.said[p].until > t ? g.said[p].text : (practice || t < 25) && next && next.z > -30 ? HINT[next.kind]! : power || (g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
     }
     music.intensity(0.3 + Math.max(g.combo[0], g.combo[1]) / 14);
 
     for (const s of scenery) { if ((s.z += move) > 12) s.z += FAR - 12; s.e.setLocalPosition(s.x, 0, s.z); }
     heaven.drive(g.dist); earth.drive(g.dist);
-    const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
+    const rush = Math.min(1, Math.max(0, t / length) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
     wind.forEach((w, i) => { if ((w.z += move * 2.2) > 9) { w.z = FAR * (0.4 + 0.6 * Math.random()); w.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8); w.y = 0.6 + Math.random() * 6; } air.place(i, w.x, w.y, w.z, 1 + rush * 3); air.fade(i, Math.max(0, rush - 0.25) * 0.3); });
     air.commit();
     // The camera runs with you: it leans into your lean, sinks a little in a slide, and the view widens as the pace picks up.
@@ -229,3 +231,4 @@ export default async function runGame({ n, stage, onEnd, hud, scene }: Game) {
     scoreHud(hud, n, g.scores);
   };
 }
+

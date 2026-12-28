@@ -1,6 +1,7 @@
 // The 16:9 stage: a HUD of DOM text written via refs (nothing per-frame goes through React state), and under it the
 // one PlayCanvas canvas. The engine and the game are fetched when the first round starts — the menus never pay for them.
 import { createContext, useContext, useEffect, useMemo, useRef, type FC } from 'react';
+import { gameplaySeconds } from './gameplay.ts';
 import { music } from './audio.ts';
 import type { GameModule, GameProps, Hud } from './kit.ts';
 export { audio, jingle, say, sfx } from './audio.ts';
@@ -17,7 +18,7 @@ export type Playable = FC<GameProps> & { warm: () => void };
 export const play = (load: () => Promise<GameModule>): Playable =>
   Object.assign((props: GameProps) => <Stage {...props} load={load} />, { warm: () => { void import('./engine.ts').catch(() => {}); void load().catch(() => {}); } });
 
-function Stage({ n, stage, mode, team, best, onEnd, onError, load }: GameProps & { load: () => Promise<GameModule> }) {
+function Stage({ n, stage, mode, team, best, practice, onEnd, onReady, onError, load }: GameProps & { load: () => Promise<GameModule> }) {
   const engine = useRef<typeof import('./engine.ts') | null>(null), paused = useRef(false);
   const els = useRef<Record<string, HTMLElement | null>>({}), shown = useRef<Record<string, string>>({});
   const hud = useMemo<Hud>(() => {
@@ -49,17 +50,17 @@ function Stage({ n, stage, mode, team, best, onEnd, onError, load }: GameProps &
   finish.current = onEnd;
   useEffect(() => { paused.current = shell.paused; engine.current?.pause(shell.paused); }, [shell.paused]);
   useEffect(() => {
-    let gone = false;
+    let gone = false, ended = false, elapsed = 0;
     const cleanups: (() => void)[] = [];
     void (async () => {
       const [pc, game] = await Promise.all([import('./engine.ts'), load()]);
       if (gone) return;
       engine.current = pc;
       pc.mount(els.current.stage!);
-      const tick = await game.default({ n, stage, mode, team, best, hud, scene: pc.begin(game.view), onEnd: (scores, notes) => { if (!gone) finish.current(scores, notes); }, cleanup: (fn) => cleanups.push(fn) });
+      const tick = await game.default({ n, stage, mode, team, best, practice, hud, scene: pc.begin(game.view), onEnd: (scores, notes) => { if (!gone && !ended) { ended = true; finish.current(scores, notes, gameplaySeconds(elapsed)); } }, cleanup: (fn) => cleanups.push(fn) });
       if (gone) return;
-      pc.run(tick);
-      pc.pause(paused.current);
+      pc.run(dt => { if (!gone && !ended) { elapsed += Math.min(dt, .05); tick(dt); } });
+      pc.pause(paused.current); onReady?.();
     })().catch((err) => { if (!gone) onError?.(`Game failed to start. Please try again. ${String(err)}`); });
     return () => { gone = true; music.stop(); cleanups.forEach((fn) => fn()); engine.current?.end(); engine.current?.unmount(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- a round is mounted once; the shell remounts (key) for the next one

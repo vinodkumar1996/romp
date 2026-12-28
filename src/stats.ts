@@ -1,7 +1,7 @@
 // Profiles, sessions, activity points, streaks — localStorage on the tablet, nothing leaves it.
 // stage/stars/xp arrived with the progression layer; sessions saved before it simply lack them.
 // `variant` tells rounds of one game apart when their scores cannot be compared: a mode ('classic'), a team round ('team'), or both ('classic+team').
-export type Session = { t: number; game: string; who: string; score: number; points: number; stage?: number; stars?: number; xp?: number; variant?: string };
+export type Session = { t: number; game: string; who: string; score: number; points: number; stage?: number; stars?: number; xp?: number; variant?: string; seconds?: number; notes?: string[] };
 type Db = { profiles: string[]; sessions: Session[] };
 
 const KEY = 'romp.v1';
@@ -14,12 +14,17 @@ export function parseDb(raw: string | null): Db {
   if (!data || !Array.isArray(data.profiles) || !Array.isArray(data.sessions) ||
       !data.profiles.length || data.profiles.some((x: unknown) => typeof x !== 'string' || !x.trim()) ||
       new Set(data.profiles).size !== data.profiles.length) throw new Error('Invalid saved profiles');
-  const sessions = data.sessions.filter((s: Session) => s && typeof s.game === 'string' && typeof s.who === 'string' &&
+  const sessions: Session[] = data.sessions.filter((s: Session) => s && typeof s.game === 'string' && typeof s.who === 'string' &&
     [s.t, s.score, s.points].every(Number.isFinite) && s.points >= 0 &&
     (s.stage === undefined || Number.isInteger(s.stage) && s.stage >= 1 && s.stage <= 5) &&
     (s.stars === undefined || Number.isInteger(s.stars) && s.stars >= 0 && s.stars <= 3) &&
     (s.xp === undefined || Number.isFinite(s.xp) && s.xp >= 0) &&
     (s.variant === undefined || typeof s.variant === 'string'));
+  for (const s of sessions) {
+    if (!Number.isFinite(s.seconds) || s.seconds! < 0 || s.seconds! > 86400) delete s.seconds;
+    if (!Array.isArray(s.notes) || s.notes.some(v=>typeof v!=='string')) delete s.notes;
+    else s.notes = s.notes.slice(0,8).map(v=>v.slice(0,120));
+  }
   return { profiles: data.profiles, sessions };
 }
 export const storageStatus = { warning: '' };
@@ -64,3 +69,10 @@ export function summary(sessions: Session[], who: string, now = Date.now()) {
   return { today: byDay.get(day(now)) ?? 0, week, total: mine.reduce((a, s) => a + s.points, 0), streak, best };
 }
 
+
+export function sessionHistory(sessions: Session[], who: string, game = '') {
+  return sessions.filter(s=>s.who===who && !s.game.startsWith('bonus:') && (!game || s.game===game)).sort((a,b)=>b.t-a.t);
+}
+export function sessionTotals(sessions: Session[]) {
+  return { rounds:sessions.length, counted:sessions.filter(s=>s.seconds!==undefined).length, seconds:sessions.reduce((n,s)=>n+(s.seconds??0),0), points:sessions.reduce((n,s)=>n+s.points,0) };
+}

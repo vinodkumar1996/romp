@@ -198,3 +198,7 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .tracking-metrics dd { font-variant-numeric:tabular-nums; margin:0; overflow-wrap:anywhere; }
 .tracking-metrics dt { color:var(--ink-soft); }
 @media (max-width: 650px) { .tracking-layout { grid-template-columns:1fr; } .tracking-screen { padding:12px; } .tracking-settings { padding:12px; } }
+.gameplay-scroll { overflow-y:auto; }
+.session-history { overflow-x:auto; }
+.session-history select { background:var(--night-2);color:var(--ink);border:1px solid var(--panel-line);border-radius:.5rem;font:inherit;padding:.4rem; }
+.session-history td { vertical-align:top; }

@@ -2,10 +2,11 @@
 // Driven by hand, touch or keyboard. A tap or click during a game pauses it and offers the way home.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
+import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
 import { TrackingControls } from './tracking-ui.tsx';
 import { settings } from './tracking-settings.ts';
-import { feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
-import { DAY_GOAL, load, save, storageStatus, summary, type Session } from './stats.ts';
+import { isAir, isLow, feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
+import { DAY_GOAL, load, save, storageStatus, summary, sessionHistory, sessionTotals, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
@@ -28,8 +29,8 @@ const BADGE_ICON: Record<string, string> = { first: '👟', explorer: '🧭', ce
 const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as const;
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
-type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][] };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' } | { at: 'brief'; game: Game; stage: number; mode: string } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice };
+type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -255,6 +256,13 @@ function App() {
   const [coop, setCoop] = useState(true); // two players: one team by default — it is what brings a couple back; rivals by choice
   const n = mode === 'together' ? 2 : 1; // bodies tracked at once; "turns" is two people, one at a time
   const energy0 = useRef([0, 0]);
+  const [roundId,setRoundId]=useState(0);
+  const [gameReady,setGameReady]=useState(false);
+  const [historyPlayer,setHistoryPlayer]=useState('');
+  const [historyGame,setHistoryGame]=useState('');
+  const [,presenceTick]=useState(0);
+  useEffect(()=>{if(screen.at!=='brief' && screen.at!=='next' && screen.at!=='results' && !(screen.at==='play' && paused))return;const id=setInterval(()=>presenceTick(v=>v+1),400);return()=>clearInterval(id);},[screen.at,paused]);
+  const ready = ()=>canResume(players.map(p=>p.present),n,sim,document.hidden);
   const name = (slot: number) => db.profiles[who[slot]] ?? db.profiles[0];
 
   useEffect(() => { // every button press clicks, whoever pressed it: finger, mouse or hand
@@ -294,7 +302,7 @@ function App() {
   useEffect(() => { const stop = () => { if (!sim) stopPose(); }; const restore = (e: PageTransitionEvent) => { if (e.persisted && !sim) { setPaused(false); setScreen({ at: 'start' }); setError('Camera was stopped while away. Press Start to reconnect.'); } }; window.addEventListener('pagehide', stop); window.addEventListener('pageshow', restore); return () => { window.removeEventListener('pagehide', stop); window.removeEventListener('pageshow', restore); stop(); }; }, []);
 
   const go = (s: Screen) => {
-    if (s.at === 'play') { setError(''); setPauseReason(''); setPaused(false); energy0.current = players.map((p) => p.energy); }
+    if (s.at === 'play') { setRoundId(v=>v+1); setGameReady(false); setError(''); setPauseReason(''); setPaused(false); energy0.current = players.map((p) => p.energy); }
     if (s.at === 'brief') s.game.Play.warm(); // fetch the renderer and this game's code while the player reads how to play
     setScreen(s);
   };
@@ -316,12 +324,14 @@ function App() {
   };
   // Two people on stage play as one team where the game knows how; what they score is then kept apart from solo scores.
   const teamOf = (game: Game) => n === 2 && !!game.team && (coop || !!game.crew);
-  const finish = (run: Round, gameScores: number[], gameNotes: string[][] = []) => {
+  const finish = (run: Round, gameScores: number[], gameNotes: string[][] = [], duration = 0) => {
     const team = teamOf(run.game), variant = variantOf(run.mode, team);
-    const earned = gameScores.map((_, i) => Math.round((players[i].energy - energy0.current[i]) / tuning.energyPerPoint));
+    const earned = gameScores.map((_, i) => roundPoints(players[i].energy,energy0.current[i],tuning.energyPerPoint));
+    const seconds = [...run.seconds,...gameScores.map(()=>duration)];
     const scores = [...run.scores, ...gameScores], points = [...run.points, ...earned], notes = [...run.notes, ...gameScores.map((_, i) => gameNotes[i] ?? [])];
-    if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes });
+    if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes, seconds });
 
+    if (run.practice) { go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
     // Book the round one player at a time, comparing each player's progress before and after their own row lands.
     const t = Date.now(), id = run.game.id;
     let sessions = db.sessions;
@@ -330,14 +340,14 @@ function App() {
       const hadBadges = badgesOf(sessions, me, t), hadDone = dailyChallenges(sessions, me, NAMES, t).filter((c) => c.done).map((c) => c.id);
       const stars = starsFor(id, run.stage, score, variant), newBest = score > best;
       const xp = sessionXp({ points: points[i], stars, stage: run.stage, newBest });
-      sessions = [...sessions, { t, game: id, who: me, score, points: points[i], stage: run.stage, stars, xp, ...(variant ? { variant } : {}) }];
+      sessions = [...sessions, { t, game: id, who: me, score, points: points[i], stage: run.stage, stars, xp, seconds:seconds[i], notes:notes[i], ...(variant ? { variant } : {}) }];
       const challenges = dailyChallenges(sessions, me, NAMES, t).filter((c) => c.done && !hadDone.includes(c.id));
       sessions = [...sessions, ...challenges.map((c) => ({ t, game: `bonus:${c.id}`, who: me, score: 0, points: 0, xp: CHALLENGE_XP }))];
       const levelNow = levelOf(xpOf(sessions, me)).level;
       return { stars, xp: xp + challenges.length * CHALLENGE_XP, newBest, levelUp: levelNow > level ? levelNow : 0, badges: badgesOf(sessions, me, t).filter((b) => !hadBadges.includes(b)), challenges: challenges.map((c) => c.text) };
     });
     update({ ...db, sessions });
-    go({ ...run, at: 'results', scores, points, rewards, notes });
+    go({ ...run, at: 'results', scores, points, rewards, notes, seconds });
     rewards.forEach((r) => Array.from({ length: r.stars }, (_, k) => setTimeout(() => sfx('select', { vol: 0.8, rate: 1 + k * 0.25, jitter: 0 }), 500 + k * 350))); // one chime per star as it pops
 
     if (rewards.some((r) => r.stars)) jingle('win');
@@ -347,7 +357,7 @@ function App() {
     else if (scores.length === 2 && scores[0] === scores[1] && !team) say('its_a_tie');
     else if (rewards.some((r) => r.stars === 3)) say('congratulations');
   };
-  const play = (game: Game, stage: number, gameMode: string) => go({ at: 'play', game, stage, mode: gameMode, turn: 0, scores: [], points: [], rewards: [], notes: [] });
+  const play = (game: Game, stage: number, gameMode: string, practice?: Practice) => { if(!ready())return; go({ at: 'play', game, stage, mode: gameMode, practice, turn: 0, scores: [], points: [], rewards: [], notes: [], seconds: [] }); };
   const cycle = (slot: number) => setWho((w) => w.map((v, i) => (i === slot ? (v + 1) % db.profiles.length : v)));
   const rename = (slot: number) => {
     const old = name(slot), next = prompt('Name', old)?.trim();
@@ -430,9 +440,9 @@ function App() {
         </div>
       )}
       {screen.at === 'brief' && (() => {
-        const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = open(game, screen.mode);
+        const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = screen.practice ? STAGES : open(game, screen.mode);
         return (
-          <div className="screen" style={toneOf(game)}>
+          <div className="screen gameplay-scroll" style={toneOf(game)}>
             <div className="row"><h1 className="grow">{game.name}</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
             <div className="brief">
               <div className="hero"><span>{game.icon}</span></div>
@@ -440,11 +450,17 @@ function App() {
                 <div className="steps">{game.how.split('. ').map((step, i) => <p key={i} style={vars({ '--i': i })}>{step.replace(/\.$/, '')}</p>)}</div>
                 {(game.modes || (n === 2 && game.team && !game.crew)) && (
                   <div className="row">
-                    {game.modes && <div className="seg">{game.modes.map((m) => <button key={m.id} aria-pressed={screen.mode === m.id} onClick={() => go({ ...screen, mode: m.id, stage: Math.min(screen.stage, open(game, m.id)) })}>{m.name}</button>)}</div>}
+                    {game.modes && <div className="seg">{game.modes.map((m) => <button key={m.id} aria-pressed={screen.mode === m.id} onClick={() => go({ ...screen, mode: m.id, stage: Math.min(screen.stage, screen.practice ? STAGES : open(game, m.id)) })}>{m.name}</button>)}</div>}
                     {n === 2 && game.team && !game.crew && <div className="seg"><button aria-pressed={coop} onClick={() => setCoop(true)}>🤝 Team</button><button aria-pressed={!coop} onClick={() => setCoop(false)}>⚔️ Versus</button></div>}
                     <span className="dim">{[game.modes?.find((m) => m.id === screen.mode)?.blurb, n === 2 && game.team ? (team ? 'One shared score: you win or lose together' : 'Highest score wins') : ''].filter(Boolean).join(' · ')}</span>
                   </div>
                 )}
+                <div className="row"><span className="label">Round type</span><div className="seg">
+                  <button aria-pressed={!screen.practice} onClick={()=>go({...screen,practice:undefined,stage:Math.min(screen.stage,open(game,screen.mode))})}>Ranked</button>
+                  <button aria-pressed={!!screen.practice} onClick={()=>go({...screen,practice:'gentle'})}>Practice</button>
+                </div></div>
+                {screen.practice && <div className="col"><div className="seg">{(Object.keys(PRACTICE) as Practice[]).map(p=><button key={p} aria-pressed={screen.practice===p} onClick={()=>go({...screen,practice:p})}>{PRACTICE[p].label}</button>)}</div>
+                  <p className="dim">{PRACTICE[screen.practice].seconds}s · {PRACTICE[screen.practice].hint} · All stages available. Practice does not save scores or award XP.</p></div>}
                 <div className="path">
                   {Array.from({ length: STAGES }, (_, k) => k + 1).map((st) => (
                     <span key={st} className="row" style={{ gap: 0 }}>
@@ -456,24 +472,26 @@ function App() {
                     </span>
                   ))}
                 </div>
-                <div className="goals num">
+                {!screen.practice && <div className="goals num">
                   {starGoals(game.id, screen.stage, variant).map((goal, k) => <span className="goal" key={k}><Stars n={k + 1} /> {goal}</span>)}
                   <span className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>
-                </div>
-                <div className="row"><button className="primary giant" onClick={() => play(game, Math.min(screen.stage, opened), screen.mode)}>Play</button></div>
+                </div>}
+                {screen.practice && <div className="panel movement-check"><b>Movement check</b><p className="dim">{game.id==='run'?'Lean to either side, then try a comfortable duck or jump if appropriate.':'Show both hands and sweep one across your zone.'}</p>{players.slice(0,n).map((p,i)=><p key={i} className="num">P{i+1}: {sim?'Keyboard / mouse simulation':!p.present?'Not detected':game.id==='run'?(isAir(p)?'Jump detected':isLow(p)?'Duck detected':p.steer>.35?'Right detected':p.steer<-.35?'Left detected':'Neutral detected'):`${p.hands.filter(h=>h.seen).length}/2 hands visible`}</p>)}</div>}
+                <div className="row"><button className="primary giant" disabled={!ready()} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode,screen.practice)}>{screen.practice?'Start practice':'Play'}</button><span role="status" className="dim">{ready()?'Ready to play':`Step into view: ${players.slice(0,n).filter(p=>p.present).length}/${n} players detected`}</span></div>
               </div>
             </div>
           </div>
         );
       })()}
-      {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} onError={(message) => { resume(); setError(message); go({ at: 'home' }); }} />}
+      {screen.at === 'play' && <screen.game.Play key={roundId} n={n} practice={screen.practice} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={screen.practice ? 0 : bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onReady={()=>setGameReady(true)} onEnd={(scores, notes, seconds) => finish(screen, scores, notes, seconds)} onError={(message) => { resume(); setError(message); go({ at: 'home' }); }} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
           <div className="panel">
             <h1>Paused</h1>
-            <p className="muted">{pauseReason || 'Round paused.'}</p><p className="muted">Leave {screen.game.name} and go back to home? This round will not be saved.</p>
+            <p className="muted">{pauseReason || 'Round paused.'}</p><p className="muted">Resume, restart this turn, or leave for home. Unfinished rounds are not saved.</p>
             <div className="row" style={{ justifyContent: 'center' }}>
-              <button className="primary" onClick={resume}>Keep playing</button>
+              <button className="primary" disabled={!ready()} onClick={()=>{if(ready())resume();}}>Keep playing</button>
+              <button disabled={!ready()||!gameReady} onClick={()=>{if(ready()&&gameReady){resume();go({...screen,at:'play'});}}}>Restart turn</button>
               <button onClick={() => { resume(); go({ at: 'home' }); }}>Back to home</button>
             </div>
           </div>
@@ -483,13 +501,13 @@ function App() {
         <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
           <h1>{name(0)} scored <span className="crown num">{screen.scores[0]}</span></h1>
           <h2>{name(1)}, you are up! {name(0)}, step out of view.</h2>
-          <button className="primary giant" onClick={() => go({ ...screen, at: 'play' })}>Ready</button>
+          <button className="primary giant" disabled={!ready()} onClick={() => {if(ready())go({ ...screen, at: 'play' });}}>Ready</button><p role="status">{ready()?'Player ready':'Step into view'}</p>
         </div>
       )}
       {screen.at === 'results' && (
         <div className="screen" style={{ alignItems: 'center' }}>
           {party && <Confetti />}
-          <h1>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{teamOf(screen.game) ? ' · team' : ''}</h1>
+          <h1>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{screen.practice?' · Practice':''}{teamOf(screen.game) ? ' · team' : ''}</h1>
           <div className="results">
             {screen.scores.map((score, i) => {
               const r = screen.rewards[i], top = screen.scores.length === 2 && score > screen.scores[1 - i] && !teamOf(screen.game);
@@ -498,22 +516,22 @@ function App() {
                 <div className="panel result" key={i} style={vars({ '--tone': PLAYER_COLORS[i] })}>
                   <h2>{top && <span className="crown">👑 </span>}{name(i)}</h2>
                   <p className="score num"><CountUp to={score} /></p>
-                  <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>
+                  {!screen.practice && <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>}
                   {screen.notes[i]?.length > 0 && <p className="dim num notes">{screen.notes[i].join(' · ')}</p>}
-                  <p className="num">+{r.xp} XP <span className="dim">· +{screen.points[i]} activity points</span></p>
+                  <p className="num">{screen.seconds[i]}s active · {screen.points[i]} activity points{!screen.practice && ` · +${r.xp} XP`}</p>{screen.practice && <p className="dim">Practice result — not saved to rankings.</p>}
                   <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
                   {r.newBest && <p className="toast gold" style={vars({ '--i': toast++ })}>🏆 New best!</p>}
                   {r.levelUp > 0 && <p className="toast pink" style={vars({ '--i': toast++ })}>⬆️ Level up! You are level {r.levelUp}</p>}
                   {r.challenges.map((c) => <p key={c} className="toast green" style={vars({ '--i': toast++ })}>🎯 Quest done: {c}</p>)}
                   {r.badges.map((b) => <p key={b} className="toast gold" style={vars({ '--i': toast++ })}>{BADGE_ICON[b]} Badge: {BADGES.find((x) => x.id === b)!.name}</p>)}
-                  {r.stars < 3 && <p className="dim num">Next star at {starGoals(screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))[r.stars]}</p>}
+                  {!screen.practice && r.stars < 3 && <p className="dim num">Next star at {starGoals(screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))[r.stars]}</p>}
                 </div>
               );
             })}
           </div>
           <div className="row" style={{ justifyContent: 'center' }}>
-            <button className="primary" onClick={() => play(screen.game, screen.stage, screen.mode)}>Play again</button>
-            {screen.stage < open(screen.game, screen.mode) && <button onClick={() => play(screen.game, screen.stage + 1, screen.mode)}>Next stage →</button>}
+            <button className="primary" disabled={!ready()} onClick={() => play(screen.game, screen.stage, screen.mode,screen.practice)}>Play again</button>
+            {screen.stage < (screen.practice?STAGES:open(screen.game, screen.mode)) && <button disabled={!ready()} onClick={() => play(screen.game, screen.stage + 1, screen.mode,screen.practice)}>Next stage →</button>}
             <button onClick={() => go({ at: 'home' })}>Home</button>
           </div>
         </div>
@@ -537,7 +555,7 @@ function App() {
         </div>
       )}
       {screen.at === 'stats' && (
-        <div className="screen">
+        <div className="screen gameplay-scroll">
           <div className="row"><h1 className="grow">📊 Stats</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
           <div className="split">
             <div className="panel">
@@ -563,6 +581,13 @@ function App() {
               </table>
             </div>
           </div>
+          {(()=>{
+            const who=db.profiles.includes(historyPlayer)?historyPlayer:name(0), history=sessionHistory(db.sessions,who,historyGame), totals=sessionTotals(history);
+            return <div className="panel session-history"><div className="row"><h2 className="grow">Session history</h2><label>Player <select value={who} onChange={e=>setHistoryPlayer(e.target.value)}>{db.profiles.map(p=><option key={p}>{p}</option>)}</select></label><label>Game <select value={historyGame} onChange={e=>setHistoryGame(e.target.value)}><option value="">All games</option>{GAMES.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label></div>
+              <p className="num">{totals.rounds} rounds · {Math.floor(totals.seconds/60)}m {totals.seconds%60}s measured active time ({totals.counted} timed rounds) · {totals.points} activity points</p>
+              {history.length ? <table className="num"><thead><tr><th>Date</th><th>Game</th><th>Stage</th><th>Score</th><th>Time</th><th>Activity / details</th></tr></thead><tbody>{history.slice(0,20).map((s,i)=><tr key={i}><td>{new Date(s.t).toLocaleDateString()}</td><td>{NAMES[s.game]??s.game}{s.variant?' · '+s.variant:''}</td><td>{s.stage??1}</td><td>{s.score}</td><td>{s.seconds===undefined?'—':s.seconds+'s'}</td><td>{s.points} pts {s.notes?.length?' · '+s.notes.join(' · '):''}</td></tr>)}</tbody></table>:<p className="dim">No ranked sessions yet.</p>}
+            </div>;
+          })()}
         </div>
       )}
       {screen.at !== 'start' && screen.at !== 'tracking' && <Presence small={screen.at === 'play'} />}

@@ -1,3 +1,5 @@
+import { practiceRules, gameplaySeconds, roundPoints, canResume, startLives, loseLife, eliminated } from "./gameplay.ts";
+import { sessionHistory, sessionTotals } from "./stats.ts";
 import { normalizeSettings, defaults, cameraConstraints, gain, percentile, neutralFrom, reachFrom, slowStreak } from "./tracking-settings.ts";
 // The one runnable check: `npm run check`. Fails if the input maths or the streak logic breaks.
 import assert from 'node:assert/strict';
@@ -190,5 +192,32 @@ assert.equal(slowStreak(4,12,false,9000),5);
 assert.equal(slowStreak(4,20,false,9000),0);
 assert.equal(slowStreak(4,12,true,9000),0);
 assert.equal(slowStreak(4,12,false,5000),0);
+// Phase 3: gameplay presets, pause gating, stats migration and independent lives.
+assert.equal(practiceRules(),null);
+assert.equal(practiceRules("gentle")!.seconds,30);
+assert.ok(practiceRules("gentle")!.pace<1 && practiceRules("challenge")!.pace>1);
+assert.equal(gameplaySeconds(2),0);
+assert.equal(gameplaySeconds(33),30);
+assert.equal(roundPoints(0,50,12),0);
+assert.equal(roundPoints(120,0,12),10);
+assert.equal(canResume([true,false],2,false,false),false);
+assert.equal(canResume([true,true],2,false,false),true);
+assert.equal(canResume([],2,true,false),true);
+assert.equal(canResume([true],1,false,true),false);
+assert.deepEqual(startLives(3,2,true),[5]);
+assert.deepEqual(startLives(3,2,false),[3,3]);
+assert.deepEqual(loseLife([1,3],0,false),[0,3]);
+assert.deepEqual(loseLife([5],1,true),[4]);
+assert.equal(eliminated([0,3],0,false,true),true);
+assert.equal(eliminated([0,3],1,false,true),false);
+assert.equal(eliminated([0],0,false,false),false);
+const migrated = parseDb(JSON.stringify({profiles:["A"],sessions:[{...played("run",1,50),seconds:75,notes:["5 coins"]},{...played("slice",1,10),seconds:-1,notes:[1]},played("run",1,20)]}));
+assert.equal(migrated.sessions[0].seconds,75);
+assert.equal(migrated.sessions[1].seconds,undefined);
+assert.equal(migrated.sessions[1].notes,undefined);
+assert.equal(migrated.sessions[2].seconds,undefined);
+assert.equal(sessionHistory(migrated.sessions,"A","run").length,2);
+assert.equal(sessionTotals(migrated.sessions).seconds,75);
+assert.equal(sessionTotals(migrated.sessions).counted,1);
 console.log('ok');
 
