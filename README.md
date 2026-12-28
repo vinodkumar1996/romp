@@ -1,4 +1,6 @@
-# Romp Demo
+# Romp Demo — personal fork
+
+**Original project by [@yem.cube on Instagram](https://www.instagram.com/yem.cube).** This is Vinod Kumar's unofficial personal-use fork of [harsha20599/romp](https://github.com/harsha20599/romp), not the full commercial product.
 
 **Your body is the controller.** The free public Romp demo includes two camera-controlled games:
 
@@ -17,7 +19,7 @@ product is separate from this repository.
 Romp is a static website. Open it in Chrome on an Android tablet, allow the camera, and optionally connect the tablet
 to your TV over USB-C → HDMI. The camera requires **HTTPS** or `localhost`.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fharsha20599%2Fromp&project-name=romp-demo&repository-name=romp-demo)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvinodkumar1996%2Fromp&project-name=romp-demo&repository-name=romp-demo)
 
 Deploy the repository, open the resulting HTTPS link on your tablet, and use Chrome's **Add to Home screen** option.
 Stand back until your whole body is visible. Point at a button and close your fist to press; holding still is also
@@ -31,9 +33,9 @@ Use a well-lit room so the camera can follow your hands.
 Requires Node.js 22+ and Git.
 
 ```bash
-git clone https://github.com/harsha20599/romp.git
+git clone https://github.com/vinodkumar1996/romp.git
 cd romp
-npm install
+npm ci
 npm run dev       # http://localhost:5180; add ?sim for mouse/keyboard play without a camera
 npm run check     # input, progression, and demo checks, then TypeScript
 npm run build     # creates dist/
@@ -46,6 +48,17 @@ prefer HTTPS for playing on another device.
 
 In `?sim` mode, move the mouse to control a hand, use the arrow keys to lean/jump/duck, A/D to raise hands, and F to
 close a fist. Click or tap during a round to pause; Escape also pauses.
+
+## Setup and verification checklist
+
+- Use a camera-equipped tablet or computer with a recent Chrome browser.
+- Host at an HTTPS domain root. Install dependencies with `npm ci`, run `npm run check`, then `npm run build`; publish `dist/`.
+- Open the site, grant camera access and verify your full body fits in the frame.
+- Allow roughly 2–3 m of clear floor space. For HDMI, confirm the tablet supports video output; alternatively use screen mirroring or play on the tablet.
+- Check Run and Slice in solo and two-player modes where supported. Try both fist and hold-to-press controls.
+- Check that local player progress survives a reload; camera tracking stays on the device.
+- Enable TV Game mode, disable motion smoothing and use a well-lit room. Stop if any movement causes pain.
+- The public demo has no automatic display-delay calibration and does not include the other 15 games described in the original setup guide.
 
 ## Code map
 
