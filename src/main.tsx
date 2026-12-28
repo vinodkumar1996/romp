@@ -2,7 +2,9 @@
 // Driven by hand, touch or keyboard. A tap or click during a game pauses it and offers the way home.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
+import { TrackingControls } from './tracking-ui.tsx';
+import { settings } from './tracking-settings.ts';
+import { feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
 import { DAY_GOAL, load, save, storageStatus, summary, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
@@ -122,8 +124,8 @@ function Confetti() {
 // over a button presses it instead, so nobody is ever stuck. It stays calm three ways: it glides, it only switches
 // hands when the other is clearly higher, and once on a button it sticks until it leaves by a margin — closing a fist
 // shifts the palm a little, and that must not slide you off the button you were aiming at.
-const DWELL = 1500, STICKY = 40, BLIND_AFTER = 4000;
-const pressMode = () => { try { return localStorage.getItem('romp.press') === 'hold' ? 'hold' : 'fist'; } catch { return 'fist'; } };
+const STICKY = 40, BLIND_AFTER = 4000;
+const pressMode = () => settings.press;
 function HandCursor() {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -189,9 +191,9 @@ function HandCursor() {
       }
       // Dwell: only in "hold" mode, or while the hand model is blind (and then only after giving it time to find the hand).
       const dwell = !fistMode || (!sees && now - shownAt > BLIND_AFTER);
-      const p = dwell && target ? Math.min(1, Math.max(0, (now - since) / DWELL)) : 0;
+      const p = dwell && target ? Math.min(1, Math.max(0, (now - since) / settings.dwell)) : 0;
       el.current!.style.setProperty('--p', String(p));
-      if (p === 1) { target!.click(); since = now + DWELL; } // pause before it can re-fire
+      if (p === 1) { target!.click(); since = now + settings.dwell; } // pause before it can re-fire
     };
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); target?.classList.remove('hot'); grip.want = false; };
@@ -237,15 +239,9 @@ function Fps() {
   useEffect(() => { const id = setInterval(() => tick((v) => v + 1), 1000); return () => clearInterval(id); }, []);
   return <>tracker {perf.delegate} · {perf.fps.toFixed(0)} fps · {track.lag.toFixed(0)} ms</>;
 }
-function TrackerDetail() {
-  const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick((v) => v + 1), 500); return () => clearInterval(id); }, []);
-  const blind = performance.now() - grip.seenAt > 1500;
-  return <>camera {track.camFps.toFixed(0)} fps · frames {track.frames === 'direct' ? 'direct' : `copied ${track.grabMs.toFixed(0)} ms`} · model {track.modelMs.toFixed(0)} ms{track.fps2 > 0.5 ? ` · player two's tracker (${track.partner}) ${track.fps2.toFixed(0)} fps, ${track.model2.toFixed(0)} ms` : ''} · hand: {blind ? 'not found' : `${grip.closed ? 'FIST' : 'open'} (curl ${grip.curl.toFixed(2)})`}</>;
-}
-
 function App() {
   const video = useRef<HTMLVideoElement>(null);
+  const [trackingFromStart,setTrackingFromStart] = useState(false);
   const [screen, setScreen] = useState<Screen>({ at: 'start' });
   const [error, setError] = useState('');
   const [db, setDb] = useState(() => load(sim));
@@ -278,7 +274,7 @@ function App() {
 
   const update = (next: typeof db) => { save(next, sim); setStorageWarning(storageStatus.warning); setDb(next); };
   useEffect(() => {
-    if (sim || screen.at === 'start') return;
+    if (sim || screen.at === 'start' || (screen.at === 'tracking' && !feed.video)) return;
     let missingSince = 0;
     const timer = window.setInterval(() => {
       if (trackerStatus.error) {
@@ -303,8 +299,6 @@ function App() {
     setScreen(s);
   };
   const chooseMode = (m: Mode) => { setMode(m); setPlayers(m === 'together' ? 2 : 1); };
-  // Tracker settings live in localStorage and are read when the tracker starts, so changing one restarts the app.
-  const setTracker = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } location.reload(); };
   const toggleFx = () => { effects.on = !fx; setFx(!fx); try { localStorage.setItem('romp.fx', fx ? 'off' : 'on'); } catch { /* private mode */ } };
   const start = async () => {
     if (startingRef.current) return;
@@ -380,6 +374,7 @@ function App() {
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
           </div>
           <button className="primary giant" disabled={starting} onClick={start}>{starting ? 'Starting camera…' : 'Start'}</button>
+          <button disabled={starting} onClick={()=>{setTrackingFromStart(true);go({at:'tracking'});}}>Camera and tracking settings</button>
           {error && <p className="error">{error}</p>}
         </div>
       )}
@@ -389,7 +384,7 @@ function App() {
             <Logo /><span className="pill">{sim ? 'Practice · separate scores' : 'Demo'}</span>
             <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
-            <button className="ghost" onClick={() => go({ at: 'tracking' })}>🎯 Tracking</button>
+            <button className="ghost" onClick={() => {setTrackingFromStart(false);go({ at: 'tracking' });}}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
           </div>
@@ -524,30 +519,10 @@ function App() {
         </div>
       )}
       {screen.at === 'tracking' && (
-        <div className="screen">
+        <div className="screen tracking-screen">
           <TrackingView />
-          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
-          <div className="panel" style={{ maxWidth: '46rem' }}>
-            <p className="num"><Fps /></p>
-            <p className="dim num">Camera {track.camera || '—'}</p>
-            <p className="dim num"><TrackerDetail /></p>
-            <p className="dim">This demo uses basic camera tracking. Hold a hand still to see tracking noise; add light if fast movements blur.</p>
-            <div className="row">
-              <span className="label">Model</span>
-              <div className="seg">
-                <button aria-pressed={tuning.model === 'full'} onClick={() => setTracker('romp.model', 'full')}>Precise</button>
-                <button aria-pressed={tuning.model === 'lite'} onClick={() => setTracker('romp.model', 'lite')}>Fast</button>
-              </div>
-            </div>
-            <div className="row">
-              <span className="label">Press with</span>
-              <div className="seg">
-                <button aria-pressed={pressMode() === 'fist'} onClick={() => setTracker('romp.press', 'fist')}>Fist</button>
-                <button aria-pressed={pressMode() === 'hold'} onClick={() => setTracker('romp.press', 'hold')}>Hold still</button>
-              </div>
-              <span className="dim">Close your fist over a button.</span>
-            </div>
-          </div>
+          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={()=>go({at:trackingFromStart?'start':'home'})}>← Back</button></div>
+          <TrackingControls restart={()=>{stopPose();go({at:'start'});}} />
         </div>
       )}
       {screen.at === 'badges' && (

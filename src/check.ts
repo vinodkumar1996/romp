@@ -1,3 +1,4 @@
+import { normalizeSettings, defaults, cameraConstraints, gain, percentile, neutralFrom, reachFrom, slowStreak } from "./tracking-settings.ts";
 // The one runnable check: `npm run check`. Fails if the input maths or the streak logic breaks.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -171,5 +172,23 @@ assert.doesNotThrow(() => load());
 assert.equal(save({profiles: ['A'], sessions: []}), false);
 const varietyDays = Array.from({ length: 366 }, (_, i) => dailyChallenges([], 'A', {}, new Date(2026, 0, i + 1, 12).getTime())).filter(q => q.some(x => x.id.endsWith(':variety')));
 assert.ok(varietyDays.length > 0 && varietyDays.length < 366);
+// Phase 2 validation and deterministic tracking math.
+assert.deepEqual(normalizeSettings({resolution:999,fps:-1,sensitivity:"bad",adaptive:"yes"}),defaults);
+assert.equal(normalizeSettings({resolution:480,adaptive:false}).adaptive,false);
+assert.deepEqual(cameraConstraints({...defaults,resolution:480,fps:24}).height,{ideal:480});
+assert.ok(gain("high")>gain("normal") && gain("normal")>gain("low"));
+assert.equal(percentile([100,2,4,8,NaN],.5),4);
+assert.equal(percentile([100,2,4,8],.95),100);
+assert.equal(percentile([], .95),0);
+const samples=Array.from({length:25},(_,i)=>({t:i*120,x:1,y:.3,sw:.2,hands:[[-1.3,1],[1.3,1]] as [number,number][]}));
+assert.deepEqual(neutralFrom(samples),{x:1,y:.3});
+assert.equal(neutralFrom(samples.slice(0,3)),null);
+assert.equal(neutralFrom(samples.map((s,i)=>({...s,x:i}))),null);
+assert.deepEqual(reachFrom(samples),{x:1.3,y:.8});
+assert.equal(reachFrom(samples.map(s=>({...s,hands:[[.1,.1]]}))),null);
+assert.equal(slowStreak(4,12,false,9000),5);
+assert.equal(slowStreak(4,20,false,9000),0);
+assert.equal(slowStreak(4,12,true,9000),0);
+assert.equal(slowStreak(4,12,false,5000),0);
 console.log('ok');
 

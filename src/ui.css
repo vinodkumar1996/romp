@@ -185,3 +185,16 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .presence span:empty { display: none; }
 .presence.small { opacity: 0.65; }
 .presence.small canvas { width: 5.6rem; height: 3.15rem; }
+
+.tracking-screen { overflow-y: auto; position: fixed; font-size: max(15px, 1.25rem); }
+.tracking-layout { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: max(12px,1rem); position:relative; }
+.tracking-settings { display:flex; flex-direction:column; gap: max(8px,.65rem); min-width:0; }
+.tracking-settings h2 { font-size: max(21px,1.65rem); }
+.tracking-settings label { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.tracking-settings select { max-width:56%; padding:8px; color:white; background:#241747; border:1px solid #9c8cca; border-radius:8px; font:inherit; }
+.tracking-settings button { min-height:40px; font-size:inherit; }
+.tracking-settings input { width:20px; height:20px; accent-color:var(--cyan); }
+.tracking-metrics { display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
+.tracking-metrics dd { font-variant-numeric:tabular-nums; margin:0; overflow-wrap:anywhere; }
+.tracking-metrics dt { color:var(--ink-soft); }
+@media (max-width: 650px) { .tracking-layout { grid-template-columns:1fr; } .tracking-screen { padding:12px; } .tracking-settings { padding:12px; } }
