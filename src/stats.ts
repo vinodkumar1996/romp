@@ -5,11 +5,44 @@ export type Session = { t: number; game: string; who: string; score: number; poi
 type Db = { profiles: string[]; sessions: Session[] };
 
 const KEY = 'romp.v1';
-export const DAY_GOAL = 50; // activity points that make a day count toward the streak
-
-export const load = (): Db =>
-  JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { profiles: ['Player 1', 'Player 2', 'Guest'], sessions: [] };
-export const save = (db: Db) => localStorage.setItem(KEY, JSON.stringify(db));
+export const DAY_GOAL = 50;
+const defaults = (): Db => ({ profiles: ['Player 1', 'Player 2', 'Guest'], sessions: [] });
+export const storageKey = (simulation = false) => simulation ? KEY + '.sim' : KEY;
+export function parseDb(raw: string | null): Db {
+  if (!raw) return defaults();
+  const data = JSON.parse(raw);
+  if (!data || !Array.isArray(data.profiles) || !Array.isArray(data.sessions) ||
+      !data.profiles.length || data.profiles.some((x: unknown) => typeof x !== 'string' || !x.trim()) ||
+      new Set(data.profiles).size !== data.profiles.length) throw new Error('Invalid saved profiles');
+  const sessions = data.sessions.filter((s: Session) => s && typeof s.game === 'string' && typeof s.who === 'string' &&
+    [s.t, s.score, s.points].every(Number.isFinite) && s.points >= 0 &&
+    (s.stage === undefined || Number.isInteger(s.stage) && s.stage >= 1 && s.stage <= 5) &&
+    (s.stars === undefined || Number.isInteger(s.stars) && s.stars >= 0 && s.stars <= 3) &&
+    (s.xp === undefined || Number.isFinite(s.xp) && s.xp >= 0) &&
+    (s.variant === undefined || typeof s.variant === 'string'));
+  return { profiles: data.profiles, sessions };
+}
+export const storageStatus = { warning: '' };
+const unsafeToOverwrite = new Set<string>();
+export function load(simulation = false): Db {
+  const key = storageKey(simulation);
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(key); return parseDb(raw); }
+  catch {
+    storageStatus.warning = 'Saved data could not be read. Progress may not persist.';
+    if (raw !== null) try {
+      if (localStorage.getItem(key + '.recovery') === null) localStorage.setItem(key + '.recovery', raw);
+      storageStatus.warning = 'Saved data was invalid. A recovery copy was retained.';
+    } catch { unsafeToOverwrite.add(key); }
+    return defaults();
+  }
+}
+export function save(db: Db, simulation = false): boolean {
+  const key = storageKey(simulation);
+  if (unsafeToOverwrite.has(key)) { storageStatus.warning = 'The original save could not be backed up. Keeping it unchanged; new progress is in memory only.'; return false; }
+  try { localStorage.setItem(key, JSON.stringify(db)); return true; }
+  catch { storageStatus.warning = 'Progress is in memory only: storage is unavailable or full.'; return false; }
+}
 
 const day = (t: number) => new Date(t).toLocaleDateString('en-CA'); // local YYYY-MM-DD
 
@@ -30,3 +63,4 @@ export function summary(sessions: Session[], who: string, now = Date.now()) {
   const week = mine.reduce((sum, x) => sum + (now - x.t < 7 * 864e5 ? x.points : 0), 0); // rolling, not calendar
   return { today: byDay.get(day(now)) ?? 0, week, total: mine.reduce((a, s) => a + s.points, 0), streak, best };
 }
+

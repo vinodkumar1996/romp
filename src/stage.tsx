@@ -15,9 +15,9 @@ export const Shell = createContext({ paused: false, pause: () => {} });
 // `warm()` starts fetching both ahead of time (the shell calls it on the briefing screen), so "Play" never waits on the network.
 export type Playable = FC<GameProps> & { warm: () => void };
 export const play = (load: () => Promise<GameModule>): Playable =>
-  Object.assign((props: GameProps) => <Stage {...props} load={load} />, { warm: () => { void import('./engine.ts'); void load(); } });
+  Object.assign((props: GameProps) => <Stage {...props} load={load} />, { warm: () => { void import('./engine.ts').catch(() => {}); void load().catch(() => {}); } });
 
-function Stage({ n, stage, mode, team, best, onEnd, load }: GameProps & { load: () => Promise<GameModule> }) {
+function Stage({ n, stage, mode, team, best, onEnd, onError, load }: GameProps & { load: () => Promise<GameModule> }) {
   const engine = useRef<typeof import('./engine.ts') | null>(null), paused = useRef(false);
   const els = useRef<Record<string, HTMLElement | null>>({}), shown = useRef<Record<string, string>>({});
   const hud = useMemo<Hud>(() => {
@@ -60,7 +60,7 @@ function Stage({ n, stage, mode, team, best, onEnd, load }: GameProps & { load: 
       if (gone) return;
       pc.run(tick);
       pc.pause(paused.current);
-    })().catch((err) => console.error('game failed to start', err));
+    })().catch((err) => { if (!gone) onError?.(`Game failed to start. Please try again. ${String(err)}`); });
     return () => { gone = true; music.stop(); cleanups.forEach((fn) => fn()); engine.current?.end(); engine.current?.unmount(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- a round is mounted once; the shell remounts (key) for the next one
   const el = (key: string, className: string) => <div className={`hud ${className}`} ref={(e) => void (els.current[key] = e)} />;
@@ -74,4 +74,5 @@ function Stage({ n, stage, mode, team, best, onEnd, load }: GameProps & { load: 
     </div>
   );
 }
+
 

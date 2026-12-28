@@ -2,8 +2,8 @@
 // Driven by hand, touch or keyboard. A tap or click during a game pauses it and offers the way home.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { grip, perf, players, setPlayers, sim, startPose, track, tuning } from './pose.ts';
-import { DAY_GOAL, load, save, summary, type Session } from './stats.ts';
+import { grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
+import { DAY_GOAL, load, save, storageStatus, summary, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
@@ -248,7 +248,10 @@ function App() {
   const video = useRef<HTMLVideoElement>(null);
   const [screen, setScreen] = useState<Screen>({ at: 'start' });
   const [error, setError] = useState('');
-  const [db, setDb] = useState(load);
+  const [db, setDb] = useState(() => load(sim));
+  const [storageWarning, setStorageWarning] = useState(storageStatus.warning);
+  const [starting, setStarting] = useState(false), startingRef = useRef(false);
+  const [pauseReason, setPauseReason] = useState('');
   const [who, setWho] = useState([0, 1]); // profile index per player slot
   const [mode, setMode] = useState<Mode>('solo');
   const [fx, setFx] = useState(effects.on);
@@ -256,7 +259,7 @@ function App() {
   const [coop, setCoop] = useState(true); // two players: one team by default — it is what brings a couple back; rivals by choice
   const n = mode === 'together' ? 2 : 1; // bodies tracked at once; "turns" is two people, one at a time
   const energy0 = useRef([0, 0]);
-  const name = (slot: number) => db.profiles[who[slot]];
+  const name = (slot: number) => db.profiles[who[slot]] ?? db.profiles[0];
 
   useEffect(() => { // every button press clicks, whoever pressed it: finger, mouse or hand
     const click = (e: MouseEvent) => (e.target as Element).closest?.('button') && sfx('click', { vol: 0.5 });
@@ -266,16 +269,36 @@ function App() {
 
   // Pause: stop the frame loop (Shell context) and the audio clock, so rhythm games freeze too.
   const shell = useMemo(() => ({ paused, pause: () => { setPaused(true); void audio().suspend(); } }), [paused]);
-  const resume = () => { setPaused(false); void audio().resume(); };
+  const resume = () => { setPaused(false); setPauseReason(''); void audio().resume(); };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && shell.pause();
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && screen.at === 'play' && shell.pause();
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
-  }, [shell]);
+  }, [shell, screen.at]);
 
-  const update = (next: typeof db) => { save(next); setDb(next); };
+  const update = (next: typeof db) => { save(next, sim); setStorageWarning(storageStatus.warning); setDb(next); };
+  useEffect(() => {
+    if (sim || screen.at === 'start') return;
+    let missingSince = 0;
+    const timer = window.setInterval(() => {
+      if (trackerStatus.error) {
+        stopPose(); setPaused(false); setPauseReason(''); setError(trackerStatus.error || 'Camera disconnected. Reconnect and start again.');
+        setScreen({ at: 'start' }); return;
+      }
+      if (screen.at !== 'play' || paused) { missingSince = 0; return; }
+      const now = performance.now();
+      if (players.slice(0, n).every(p => p.present)) { missingSince = 0; return; }
+      missingSince ||= now;
+      if (now - missingSince >= 1000) { setPauseReason('Tracking lost. Step back into view, then resume.'); shell.pause(); }
+    }, 200);
+    const hidden = () => { if (document.hidden && screen.at === 'play') { setPauseReason('App was hidden. Resume when ready.'); shell.pause(); } };
+    document.addEventListener('visibilitychange', hidden);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', hidden); };
+  }, [screen.at, n, paused, shell]);
+  useEffect(() => { const stop = () => { if (!sim) stopPose(); }; const restore = (e: PageTransitionEvent) => { if (e.persisted && !sim) { setPaused(false); setScreen({ at: 'start' }); setError('Camera was stopped while away. Press Start to reconnect.'); } }; window.addEventListener('pagehide', stop); window.addEventListener('pageshow', restore); return () => { window.removeEventListener('pagehide', stop); window.removeEventListener('pageshow', restore); stop(); }; }, []);
+
   const go = (s: Screen) => {
-    if (s.at === 'play') energy0.current = players.map((p) => p.energy);
+    if (s.at === 'play') { setError(''); setPauseReason(''); setPaused(false); energy0.current = players.map((p) => p.energy); }
     if (s.at === 'brief') s.game.Play.warm(); // fetch the renderer and this game's code while the player reads how to play
     setScreen(s);
   };
@@ -284,13 +307,17 @@ function App() {
   const setTracker = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } location.reload(); };
   const toggleFx = () => { effects.on = !fx; setFx(!fx); try { localStorage.setItem('romp.fx', fx ? 'off' : 'on'); } catch { /* private mode */ } };
   const start = async () => {
+    if (startingRef.current) return;
+    startingRef.current = true; setStarting(true); setError('');
     // Fullscreen first: it needs the tap's user-activation, which is gone once the camera prompt and model load finish.
     try { void document.documentElement.requestFullscreen().catch(() => {}); } catch { /* not supported — play windowed */ }
     void audio().resume(); // same reason: games are later started by a hand-dwell, which is not a user gesture
     void loadAudio(); // samples decode in the background; until then sounds fall back to synth blips
-    try { await startPose(video.current!); } catch (e) {
-      return setError(`Camera or tracker failed: ${(e as Error).message}. Allow the camera — and if this is the http://192.168… address, add it under chrome://flags → “Insecure origins treated as secure” first.`);
-    }
+    try { await startPose(video.current!); }
+    catch (e) {
+      stopPose();
+      return setError(`Camera or tracker failed: ${(e as Error).message}. Allow camera access and retry on HTTPS.`);
+    } finally { startingRef.current = false; setStarting(false); }
     go({ at: 'home' });
   };
   // Two people on stage play as one team where the game knows how; what they score is then kept apart from solo scores.
@@ -335,7 +362,7 @@ function App() {
   };
 
   const slots = mode === 'solo' ? [0] : [0, 1];
-  const clash = slots.length === 2 && who[0] === who[1];
+  const clash = slots.length === 2 && name(0) === name(1);
   // A stage is open if any of the people about to play has opened it.
   const open = (game: Game, gameMode = '') => Math.max(...slots.map((i) => unlockedStage(db.sessions, name(i), game.id, variantOf(gameMode, teamOf(game)))));
   const party = screen.at === 'results' && screen.rewards.some((r) => r.stars === 3 || r.levelUp || r.newBest);
@@ -352,20 +379,22 @@ function App() {
           <div className="row" style={{ justifyContent: 'center' }}>
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
           </div>
-          <button className="primary giant" onClick={start}>Start</button>
+          <button className="primary giant" disabled={starting} onClick={start}>{starting ? 'Starting camera…' : 'Start'}</button>
           {error && <p className="error">{error}</p>}
         </div>
       )}
       {screen.at === 'home' && (
         <div className="screen">
           <div className="row">
-            <Logo /><span className="pill">Demo</span>
+            <Logo /><span className="pill">{sim ? 'Practice · separate scores' : 'Demo'}</span>
             <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
             <button className="ghost" onClick={() => go({ at: 'tracking' })}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
           </div>
+          {storageWarning && <p className="error" role="status">{storageWarning}</p>}
+          {error && <p className="error" role="alert">{error}</p>}
           <div className="top">
             <div className="panel">
               <div className="seg">
@@ -442,12 +471,12 @@ function App() {
           </div>
         );
       })()}
-      {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} />}
+      {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} onError={(message) => { resume(); setError(message); go({ at: 'home' }); }} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
           <div className="panel">
             <h1>Paused</h1>
-            <p className="muted">Leave {screen.game.name} and go back to home? This round will not be saved.</p>
+            <p className="muted">{pauseReason || 'Round paused.'}</p><p className="muted">Leave {screen.game.name} and go back to home? This round will not be saved.</p>
             <div className="row" style={{ justifyContent: 'center' }}>
               <button className="primary" onClick={resume}>Keep playing</button>
               <button onClick={() => { resume(); go({ at: 'home' }); }}>Back to home</button>
@@ -568,3 +597,4 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
+
