@@ -1,8 +1,9 @@
+import { normalizeFitness, type FitnessData } from './fitness.ts';
 // Profiles, sessions, activity points, streaks — localStorage on the tablet, nothing leaves it.
 // stage/stars/xp arrived with the progression layer; sessions saved before it simply lack them.
 // `variant` tells rounds of one game apart when their scores cannot be compared: a mode ('classic'), a team round ('team'), or both ('classic+team').
 export type Session = { t: number; game: string; who: string; score: number; points: number; stage?: number; stars?: number; xp?: number; variant?: string; seconds?: number; notes?: string[] };
-type Db = { profiles: string[]; sessions: Session[] };
+type Db = { profiles: string[]; sessions: Session[]; fitness?:FitnessData };
 
 const KEY = 'romp.v1';
 export const DAY_GOAL = 50;
@@ -25,7 +26,7 @@ export function parseDb(raw: string | null): Db {
     if (!Array.isArray(s.notes) || s.notes.some(v=>typeof v!=='string')) delete s.notes;
     else s.notes = s.notes.slice(0,8).map(v=>v.slice(0,120));
   }
-  return { profiles: data.profiles, sessions };
+  return { profiles: data.profiles, sessions, ...(data.fitness!==undefined?{fitness:normalizeFitness(data.fitness,data.profiles)}:{}) };
 }
 export const storageStatus = { warning: '' };
 const unsafeToOverwrite = new Set<string>();

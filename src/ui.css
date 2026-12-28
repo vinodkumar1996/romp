@@ -202,3 +202,26 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .session-history { overflow-x:auto; }
 .session-history select { background:var(--night-2);color:var(--ink);border:1px solid var(--panel-line);border-radius:.5rem;font:inherit;padding:.4rem; }
 .session-history td { vertical-align:top; }
+.fitness-screen {font-size:max(15px,1.25rem);overflow-y:auto;}
+.fitness-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:max(12px,1rem);}
+.fitness-panel {min-width:0;gap:max(8px,.65rem);}
+.fitness-panel h2 {font-size:max(21px,1.65rem);}
+.fitness-panel label {display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.fitness-panel input,.fitness-panel select {background:var(--night-2);color:white;border:1px solid var(--panel-line);border-radius:8px;font:inherit;padding:7px;min-width:0;}
+.fitness-panel input {width:76px;}
+.fitness-panel button,.routine-step button {min-height:40px;font-size:inherit;}
+.fitness-kpis {display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.fitness-kpis div {display:flex;flex-direction:column;gap:4px;background:var(--night-2);padding:12px;border-radius:10px;}
+.fitness-kpis strong {font-size:2em;color:var(--cyan);}
+.fitness-screen progress {width:100%;accent-color:var(--cyan);}
+.fitness-chart {display:flex;align-items:stretch;gap:3px;height:125px;padding:5px 0 26px;}
+.fitness-chart div {flex:1;position:relative;display:flex;align-items:flex-end;min-width:0;}
+.fitness-chart span {background:var(--cyan);width:100%;border-radius:4px 4px 0 0;}
+.fitness-chart small {position:absolute;top:100%;left:0;font-size:10px;white-space:nowrap;color:var(--ink-soft);}
+.fitness-chart div:last-child small {left:auto;right:0;}
+.fitness-steps {display:flex;flex-direction:column;gap:6px;}
+.fitness-step {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto auto auto;align-items:center;gap:4px;}
+.fitness-step button {padding:4px 10px;}
+.routine-step {align-items:center;text-align:center;max-width:760px;width:100%;margin:auto;gap:16px;}
+.routine-clock {font-size:clamp(64px,10vw,180px);color:var(--cyan);}
+@media(max-width:760px){.fitness-layout{grid-template-columns:1fr;}.fitness-step{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto auto auto;}.fitness-step button{padding:4px 6px;}.fitness-step select{font-size:12px;}}
