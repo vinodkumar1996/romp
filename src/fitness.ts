@@ -1,13 +1,14 @@
+import { GAME_NAMES, isGameId, type GameId } from './game-catalog.ts';
 import { PRACTICE, type Practice } from './gameplay.ts';
-export type StepKind = 'warmup'|'slice'|'run'|'rest'|'cooldown';
+export type StepKind = 'warmup'|GameId|'rest'|'cooldown';
 export type WorkoutStep = { kind: StepKind; seconds: number; practice: Practice };
 export type FitnessPrefs = { who:string; goalMinutes:number; goalDays:number; remindMinutes:number; steps:WorkoutStep[] };
 export type FitnessLog = { who:string; t:number; kind:StepKind|'routine'; seconds:number; points:number };
 export type FitnessData = { prefs:FitnessPrefs[]; logs:FitnessLog[] };
-export const STEP_LABEL:Record<StepKind,string> = {warmup:'Warm-up',slice:'Slice',run:'Run',rest:'Recovery break',cooldown:'Cool-down'};
+export const STEP_LABEL:Record<StepKind,string> = {warmup:'Warm-up',...GAME_NAMES,rest:'Recovery break',cooldown:'Cool-down'};
 export const newStep=(kind:StepKind):WorkoutStep=>({kind,seconds:kind==='rest'?30:60,practice:'gentle'});
 export const defaultSteps=()=>[newStep('warmup'),newStep('slice'),newStep('rest'),newStep('slice'),newStep('cooldown')];
-export const isGame=(s:WorkoutStep)=>s.kind==='run'||s.kind==='slice';
+export const isGame=(s:WorkoutStep)=>isGameId(s.kind);
 export const stepSeconds=(s:WorkoutStep)=>isGame(s)?PRACTICE[s.practice].seconds:s.seconds;
 export const defaultPrefs=(who:string):FitnessPrefs=>({who,goalMinutes:10,goalDays:3,remindMinutes:10,steps:defaultSteps()});
 const allowedKinds=Object.keys(STEP_LABEL);
@@ -39,8 +40,8 @@ export function fitnessReport(ranked:RankedRow[],data:FitnessData|undefined,who:
  const dates=Array.from({length:days},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return d;});
  const daily=dates.map(d=>{
   const end=new Date(d);end.setDate(end.getDate()+1);const inside=(t:number)=>t>=+d&&t<+end&&t<=now;
-  const r=ranked.filter(s=>s.who===who&&(s.game==='run'||s.game==='slice')&&inside(s.t)),p=(data?.logs??[]).filter(s=>s.who===who&&inside(s.t));
-  const practice=p.filter(s=>s.kind==='run'||s.kind==='slice');
+  const r=ranked.filter(s=>s.who===who&&isGameId(s.game)&&inside(s.t)),p=(data?.logs??[]).filter(s=>s.who===who&&inside(s.t));
+  const practice=p.filter(s=>isGameId(s.kind));
   return {date:d.toLocaleDateString(undefined,{month:'short',day:'numeric'}),play:r.reduce((n,s)=>n+(s.seconds??0),0)+practice.reduce((n,s)=>n+s.seconds,0),practice:practice.length,ranked:r.length,untimed:r.filter(s=>s.seconds===undefined).length,points:r.reduce((n,s)=>n+s.points,0)+practice.reduce((n,s)=>n+s.points,0),guided:p.filter(s=>s.kind==='warmup'||s.kind==='cooldown').reduce((n,s)=>n+s.seconds,0),rest:p.filter(s=>s.kind==='rest').reduce((n,s)=>n+s.seconds,0),routines:p.filter(s=>s.kind==='routine').length};
  });
  return {daily,play:daily.reduce((n,d)=>n+d.play,0),activeDays:daily.filter(d=>d.play>0).length,ranked:daily.reduce((n,d)=>n+d.ranked,0),practice:daily.reduce((n,d)=>n+d.practice,0),untimed:daily.reduce((n,d)=>n+d.untimed,0),guided:daily.reduce((n,d)=>n+d.guided,0),rest:daily.reduce((n,d)=>n+d.rest,0),routines:daily.reduce((n,d)=>n+d.routines,0),points:daily.reduce((n,d)=>n+d.points,0)};

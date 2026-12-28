@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
+import { MOTION_GAMES, type GameId } from './game-catalog.ts';
+import { motionGame } from './motion-stage.tsx';
 import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
 import { normalizeFitness, prefsFor, renameFitness, isGame, stepSeconds, newStep, type WorkoutStep, type FitnessPrefs, type FitnessLog } from './fitness.ts';
 import { TrackingControls } from './tracking-ui.tsx';
@@ -12,18 +14,19 @@ import { DAY_GOAL, load, save, storageStatus, summary, sessionHistory, sessionTo
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
-// The public demo includes two games, loaded on demand.
+// Legacy 3D titles remain loaded on demand; the original motion library uses lightweight 2D stages.
 const Slice = play(() => import('./games/slice.ts')), Run = play(() => import('./games/run.ts'));
 
 type GameMode = { id: string; name: string; blurb: string }; // id '' is the standard mode
 // `team`: the game knows how to be played by two as one team (a shared score); otherwise two players are always rivals.
-type Game = { id: string; name: string; icon: string; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
+type Game = { id: GameId; name: string; icon: string; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
 // The library. A new game = one component + one row here (+ its star goals in meta.ts). maxPlayers 2 only for
 // compact-footprint games (PLAN §3); a wide game is still playable by two through "Take turns".
 const GAMES: Game[] = [
   { id: 'run', name: 'Run', icon: '🏃', tone: ['#ff8a3d', '#ff3d6e'], blurb: 'Endless runner. Lean, jump, duck.', how: 'Lean left or right to change lane. Jump the barrels and duck the beams. Never run into a crate stack. Grab coins and power-ups in the lanes.', maxPlayers: 2, Play: Run },
   { id: 'slice', name: 'Slice', icon: '🍉', tone: ['#3ddc84', '#0e9aa7'], blurb: 'Cut the fruit, dodge the bombs.', how: 'Swipe fast through the fruit. One swing through three or more pays extra, and so does a really hard cut. Glowing bananas are power-ups. Never touch a bomb.', maxPlayers: 2, Play: Slice, team: true,
     modes: [{ id: '', name: 'Arcade', blurb: '60 seconds, power-ups, bombs cost points' }, { id: 'classic', name: 'Classic', blurb: 'Three lives. Drop a fruit or hit a bomb and lose one' }, { id: 'zen', name: 'Zen', blurb: '90 calm seconds, no bombs. A good cool-down' }] },
+  ...MOTION_GAMES.map(g=>({...g,tone:[...g.tone] as [string,string],maxPlayers:2 as const,Play:motionGame(g.id)})),
 ];
 const NAMES = Object.fromEntries(GAMES.map((g) => [g.id, g.name]));
 const BADGE_ICON: Record<string, string> = { first: '👟', explorer: '🧭', century: '💯', double: '🔥', streak3: '📅', streak7: '🗓️', streak30: '⚡', stars10: '⭐', stars20: '🌟', stars30: '🌌', flawless: '💎', summit: '🏔️', five: '🖐️', level5: '💪', level10: '🏅', early: '🌅', runner: '🏁' };
@@ -366,7 +369,7 @@ function App() {
     if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes, seconds });
 
     setSinceBreak(v=>v+(mode==='turns'?seconds.reduce((a,b)=>a+b,0):Math.max(0,...seconds)));
-    if (run.practice) { addFitness(scores.map((_,i)=>({who:name(i),t:Date.now(),kind:run.game.id as 'run'|'slice',seconds:seconds[i],points:points[i]}))); go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
+    if (run.practice) { addFitness(scores.map((_,i)=>({who:name(i),t:Date.now(),kind:run.game.id,seconds:seconds[i],points:points[i]}))); go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
     // Book the round one player at a time, comparing each player's progress before and after their own row lands.
     const t = Date.now(), id = run.game.id;
     let sessions = db.sessions;
@@ -412,8 +415,8 @@ function App() {
       {screen.at === 'start' && (
         <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '2rem' }}>
           <Logo huge />
-          <h2>Romp Demo · Run and Slice</h2>
-          <p className="dim">Two motion games with basic camera tracking.</p>
+          <h2>Romp · Motion Games</h2>
+          <p className="dim">Ten motion-controlled games with camera tracking.</p>
           <p className="dim">Unofficial personal-use fork. Original project: @yem.cube on Instagram.</p>
           <div className="row" style={{ justifyContent: 'center' }}>
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
@@ -424,7 +427,7 @@ function App() {
         </div>
       )}
       {screen.at === 'home' && (
-        <div className="screen">
+        <div className="screen game-library">
           <div className="row">
             <Logo /><span className="pill">{sim ? 'Practice · separate scores' : 'Demo'}</span>
             <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
@@ -524,7 +527,7 @@ function App() {
                   {starGoals(game.id, screen.stage, variant).map((goal, k) => <span className="goal" key={k}><Stars n={k + 1} /> {goal}</span>)}
                   <span className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>
                 </div>}
-                {screen.practice && <div className="panel movement-check"><b>Movement check</b><p className="dim">{game.id==='run'?'Lean to either side, then try a comfortable duck or jump if appropriate.':'Show both hands and sweep one across your zone.'}</p>{players.slice(0,n).map((p,i)=><p key={i} className="num">P{i+1}: {sim?'Keyboard / mouse simulation':!p.present?'Not detected':game.id==='run'?(isAir(p)?'Jump detected':isLow(p)?'Duck detected':p.steer>.35?'Right detected':p.steer<-.35?'Left detected':'Neutral detected'):`${p.hands.filter(h=>h.seen).length}/2 hands visible`}</p>)}</div>}
+                {screen.practice && <div className="panel movement-check"><b>Movement check</b><p className="dim">{game.id==='run'?'Lean to either side, then try a comfortable duck or jump if appropriate.':game.id==='levelline'||game.id==='motionmix'?'Check your body tracking and comfortable side movement.':'Show both hands and move one across your zone.'}</p>{players.slice(0,n).map((p,i)=><p key={i} className="num">P{i+1}: {sim?'Keyboard / mouse simulation':!p.present?'Not detected':(game.id==='run'||game.id==='levelline'||game.id==='motionmix')?(isAir(p)?'Jump detected':isLow(p)?'Duck detected':p.steer>.35?'Right detected':p.steer<-.35?'Left detected':'Neutral detected'):`${p.hands.filter(h=>h.seen).length}/2 hands visible`}</p>)}</div>}
                 <div className="row"><button className="primary giant" disabled={!ready()} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode,screen.practice)}>{screen.practice?'Start practice':'Play'}</button><span role="status" className="dim">{ready()?'Ready to play':`Step into view: ${players.slice(0,n).filter(p=>p.present).length}/${n} players detected`}</span></div>
               </div>
             </div>
