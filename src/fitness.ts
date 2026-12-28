@@ -1,9 +1,10 @@
+import { validMetrics, type Metrics, isMotion } from './advanced.ts';
 import { GAME_NAMES, isGameId, type GameId } from './game-catalog.ts';
 import { PRACTICE, type Practice } from './gameplay.ts';
 export type StepKind = 'warmup'|GameId|'rest'|'cooldown';
 export type WorkoutStep = { kind: StepKind; seconds: number; practice: Practice };
 export type FitnessPrefs = { who:string; goalMinutes:number; goalDays:number; remindMinutes:number; steps:WorkoutStep[] };
-export type FitnessLog = { who:string; t:number; kind:StepKind|'routine'; seconds:number; points:number };
+export type FitnessLog = { who:string; t:number; kind:StepKind|'routine'; seconds:number; points:number; metrics?:Metrics };
 export type FitnessData = { prefs:FitnessPrefs[]; logs:FitnessLog[] };
 export const STEP_LABEL:Record<StepKind,string> = {warmup:'Warm-up',...GAME_NAMES,rest:'Recovery break',cooldown:'Cool-down'};
 export const newStep=(kind:StepKind):WorkoutStep=>({kind,seconds:kind==='rest'?30:60,practice:'gentle'});
@@ -27,7 +28,8 @@ export function normalizeFitness(v:unknown,profiles:string[]):FitnessData {
  return {prefs:profiles.map(who=>normalizePrefs(prefs.find(p=>obj(p).who===who),who)),logs:logs.flatMap(raw=>{
    const p=obj(raw);
    if(typeof p.who!=='string'||!profiles.includes(p.who)||!(allowedKinds.includes(p.kind as string)||p.kind==='routine')||typeof p.t!=='number'||!Number.isFinite(p.t)||p.t<0||typeof p.seconds!=='number'||!Number.isFinite(p.seconds)||p.seconds<0||p.seconds>86400)return [];
-   return [{who:p.who,kind:p.kind as FitnessLog['kind'],t:p.t,seconds:Math.round(p.seconds),points:integer(p.points,0,1e7,0)}];
+   const metrics=isMotion(String(p.kind))?validMetrics(p.metrics):undefined;
+   return [{who:p.who,kind:p.kind as FitnessLog['kind'],t:p.t,seconds:Math.round(p.seconds),points:integer(p.points,0,1e7,0),...(metrics?{metrics}:{})}];
  })};
 }
 export const prefsFor=(data:FitnessData|undefined,who:string)=>data?.prefs.find(p=>p.who===who)??defaultPrefs(who);

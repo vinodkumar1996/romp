@@ -2,6 +2,8 @@
 // Driven by hand, touch or keyboard. A tap or click during a game pauses it and offers the way home.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
+import { TrainingHub } from './advanced-ui.tsx';
+import { DURATIONS, accuracy, isMotion, metricsFromNotes, practiceOptions as normalizePracticeOptions, type PracticeOptions } from './advanced.ts';
 import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
 import { CATEGORIES, GAME_CATEGORY, favoriteKey, filterLibrary, parseFavorites, menuDwell, type Category } from './library-ui.ts';
 import { MOTION_GAMES, type GameId } from './game-catalog.ts';
@@ -32,13 +34,13 @@ const GAMES: Game[] = [
   ...MOTION_GAMES.map(g=>({...g,tone:[...g.tone] as [string,string],maxPlayers:2 as const,Play:motionGame(g.id)})),
 ];
 const NAMES = Object.fromEntries(GAMES.map((g) => [g.id, g.name]));
-const BADGE_ICON: Record<string, string> = { first: '👟', explorer: '🧭', century: '💯', double: '🔥', streak3: '📅', streak7: '🗓️', streak30: '⚡', stars10: '⭐', stars20: '🌟', stars30: '🌌', flawless: '💎', summit: '🏔️', five: '🖐️', level5: '💪', level10: '🏅', early: '🌅', runner: '🏁' };
+const BADGE_ICON: Record<string, string> = { 'motion-eight':'🧭','cue-precision':'🎯','cue-streak':'⚡',rounds50:'🏅', first: '👟', explorer: '🧭', century: '💯', double: '🔥', streak3: '📅', streak7: '🗓️', streak30: '⚡', stars10: '⭐', stars20: '🌟', stars30: '🌌', flawless: '💎', summit: '🏔️', five: '🖐️', level5: '💪', level10: '🏅', early: '🌅', runner: '🏁' };
 
 const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as const;
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
-type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' | 'data' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice; practiceOptions?:PracticeOptions };
+type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' | 'data' | 'training' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice; practiceOptions?:PracticeOptions } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -413,7 +415,7 @@ function App() {
     if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes, seconds });
 
     setSinceBreak(v=>v+(mode==='turns'?seconds.reduce((a,b)=>a+b,0):Math.max(0,...seconds)));
-    if (run.practice) { addFitness(scores.map((_,i)=>({who:name(i),t:Date.now(),kind:run.game.id,seconds:seconds[i],points:points[i]}))); go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
+    if (run.practice) { addFitness(scores.map((_,i)=>({who:name(i),t:Date.now(),kind:run.game.id,seconds:seconds[i],points:points[i],...(metricsFromNotes(run.game.id,notes[i])?{metrics:metricsFromNotes(run.game.id,notes[i])}:{})}))); go({...run,at:'results',scores,points,notes,seconds,rewards:scores.map(()=>({stars:0,xp:0,newBest:false,levelUp:0,badges:[],challenges:[]}))}); return; }
     // Book the round one player at a time, comparing each player's progress before and after their own row lands.
     const t = Date.now(), id = run.game.id;
     let sessions = db.sessions;
@@ -439,7 +441,7 @@ function App() {
     else if (scores.length === 2 && scores[0] === scores[1] && !team) say('its_a_tie');
     else if (rewards.some((r) => r.stars === 3)) say('congratulations');
   };
-  const play = (game: Game, stage: number, gameMode: string, practice?: Practice) => { if(!ready())return; go({ at: 'play', game, stage, mode: gameMode, practice, turn: 0, scores: [], points: [], rewards: [], notes: [], seconds: [] }); };
+  const play = (game: Game, stage: number, gameMode: string, practice?: Practice,options?:PracticeOptions) => { if(!ready())return; go({ at: 'play', game, stage, mode: gameMode, practice, practiceOptions:normalizePracticeOptions(game.id,practice,options,mode==='solo'), turn: 0, scores: [], points: [], rewards: [], notes: [], seconds: [] }); };
   const cycle = (slot: number) => setWho((w) => w.map((v, i) => (i === slot ? (v + 1) % db.profiles.length : v)));
   const rename = (slot: number) => {
     const old = name(slot), next = prompt('Name', old)?.trim();
@@ -485,6 +487,7 @@ function App() {
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => {setWorkoutDone('');go({at:'fitness'});}}>Fitness</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
+            <button className="ghost" onClick={()=>go({at:'training'})}>Training & cups</button>
             <button className="ghost" data-touch-only onClick={()=>{setDataFromStart(false);go({at:'data'});}}>Profiles &amp; data</button>
             </nav>
           </header>
@@ -546,6 +549,10 @@ function App() {
         <button aria-label="Scroll game library up" onClick={()=>libraryView.current?.scrollBy({top:-Math.max(180,innerHeight*.55),behavior:'auto'})}>↑</button>
         <button aria-label="Scroll game library down" onClick={()=>libraryView.current?.scrollBy({top:Math.max(180,innerHeight*.55),behavior:'auto'})}>↓</button>
       </div>}
+      {screen.at==='training'&&<div className="screen gameplay-scroll">
+        <div className="row"><h1 className="grow">Training &amp; cups</h1><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
+        <TrainingHub db={db} who={name(0)} onTrain={(id,practice,options)=>{chooseMode('solo');const game=GAMES.find(g=>g.id===id)!;go({at:'brief',game,stage:1,mode:'',practice,practiceOptions:options});}} onCompete={id=>{chooseMode('solo');const game=GAMES.find(g=>g.id===id)!;go({at:'brief',game,stage:1,mode:''});}}/>
+      </div>}
       {screen.at==='data'&&<div className="screen tracking-screen data-screen">
         <div className="row"><h1 className="grow">Profiles &amp; data</h1><span className="dim">{sim?'Simulation data only':'Real-camera data only'} · Touch or mouse controls</span><button className="ghost" onClick={()=>go({at:dataFromStart?'start':'home'})}>← Back</button></div>
         <DataManager db={db} simulation={sim} initialPlayer={name(0)} onReplace={manageData} warning={storageWarning}/>
@@ -579,11 +586,13 @@ function App() {
                   </div>
                 )}
                 <div className="row"><span className="label">Round type</span><div className="seg">
-                  <button aria-pressed={!screen.practice} onClick={()=>go({...screen,practice:undefined,stage:Math.min(screen.stage,open(game,screen.mode))})}>Ranked</button>
-                  <button aria-pressed={!!screen.practice} onClick={()=>go({...screen,practice:'gentle'})}>Practice</button>
+                  <button aria-pressed={!screen.practice} onClick={()=>go({...screen,practice:undefined,practiceOptions:undefined,stage:Math.min(screen.stage,open(game,screen.mode))})}>Ranked</button>
+                  <button aria-pressed={!!screen.practice} onClick={()=>go({...screen,practice:'gentle',practiceOptions:undefined})}>Practice</button>
                 </div></div>
-                {screen.practice && <div className="col"><div className="seg">{(Object.keys(PRACTICE) as Practice[]).map(p=><button key={p} aria-pressed={screen.practice===p} onClick={()=>go({...screen,practice:p})}>{PRACTICE[p].label}</button>)}</div>
-                  <p className="dim">{PRACTICE[screen.practice].seconds}s · {PRACTICE[screen.practice].hint} · All stages available. Practice does not save scores or award XP.</p></div>}
+                {screen.practice && <div className="col"><div className="seg">{(Object.keys(PRACTICE) as Practice[]).map(p=><button key={p} aria-pressed={screen.practice===p} onClick={()=>go({...screen,practice:p,practiceOptions:{...screen.practiceOptions,seconds:PRACTICE[p].seconds}})}>{PRACTICE[p].label}</button>)}</div>
+                  <p className="dim">{screen.practiceOptions?.seconds??PRACTICE[screen.practice].seconds}s · {PRACTICE[screen.practice].hint} · All stages available. Practice does not save ranked scores or award XP.</p>
+                  {isMotion(game.id)&&<div className="panel practice-options"><b>Practice setup</b><div className="row"><span>Duration</span>{DURATIONS.map(seconds=><button key={seconds} aria-pressed={(screen.practiceOptions?.seconds??PRACTICE[screen.practice!].seconds)===seconds} onClick={()=>go({...screen,practiceOptions:{...screen.practiceOptions,seconds}})}>{seconds}s</button>)}</div>
+                  <div className="row"><button disabled={mode!=='solo'} aria-pressed={!!screen.practiceOptions?.adaptive&&mode==='solo'} onClick={()=>go({...screen,practiceOptions:{...screen.practiceOptions,adaptive:!screen.practiceOptions?.adaptive}})}>Adaptive difficulty</button><button aria-pressed={!!screen.practiceOptions?.guided} onClick={()=>go({...screen,practiceOptions:{...screen.practiceOptions,guided:!screen.practiceOptions?.guided}})}>Guided hints</button></div><p className="dim">Adaptive play is solo-only; fixed difficulty keeps versus and take-turns practice comparable.</p></div>}</div>}
                 <div className="path">
                   {Array.from({ length: STAGES }, (_, k) => k + 1).map((st) => (
                     <span key={st} className="row" style={{ gap: 0 }}>
@@ -600,13 +609,13 @@ function App() {
                   <span className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>
                 </div>}
                 {screen.practice && <div className="panel movement-check"><b>Movement check</b><p className="dim">{game.id==='run'?'Lean to either side, then try a comfortable duck or jump if appropriate.':game.id==='levelline'||game.id==='motionmix'?'Check your body tracking and comfortable side movement.':'Show both hands and move one across your zone.'}</p>{players.slice(0,n).map((p,i)=><p key={i} className="num">P{i+1}: {sim?'Keyboard / mouse simulation':!p.present?'Not detected':(game.id==='run'||game.id==='levelline'||game.id==='motionmix')?(isAir(p)?'Jump detected':isLow(p)?'Duck detected':p.steer>.35?'Right detected':p.steer<-.35?'Left detected':'Neutral detected'):`${p.hands.filter(h=>h.seen).length}/2 hands visible`}</p>)}</div>}
-                <div className="row"><button className="primary giant" disabled={!ready()} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode,screen.practice)}>{screen.practice?'Start practice':'Play'}</button><span role="status" className="dim">{ready()?'Ready to play':`Step into view: ${players.slice(0,n).filter(p=>p.present).length}/${n} players detected`}</span></div>
+                <div className="row"><button className="primary giant" disabled={!ready()} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode,screen.practice,screen.practiceOptions)}>{screen.practice?'Start practice':'Play'}</button><span role="status" className="dim">{ready()?'Ready to play':`Step into view: ${players.slice(0,n).filter(p=>p.present).length}/${n} players detected`}</span></div>
               </div>
             </div>
           </div>
         );
       })()}
-      {screen.at === 'play' && <screen.game.Play key={roundId} n={n} practice={screen.practice} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={screen.practice ? 0 : bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onReady={()=>setGameReady(true)} onEnd={(scores, notes, seconds) => finish(screen, scores, notes, seconds)} onError={(message) => { resume(); setError(message); go({ at: workout?'workout':'home' }); }} />}
+      {screen.at === 'play' && <screen.game.Play key={roundId} n={n} practice={screen.practice} practiceOptions={screen.practiceOptions} names={mode==='turns'?[name(screen.turn)]:slots.map(name)} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={screen.practice ? 0 : bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onReady={()=>setGameReady(true)} onEnd={(scores, notes, seconds) => finish(screen, scores, notes, seconds)} onError={(message) => { resume(); setError(message); go({ at: workout?'workout':'home' }); }} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
           <div className="panel">
@@ -631,6 +640,7 @@ function App() {
         <div className="screen" style={{ alignItems: 'center' }}>
           {party && <Confetti />}
           <h1>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{screen.practice?' · Practice':''}{teamOf(screen.game) ? ' · team' : ''}</h1>
+          {screen.scores.length===2&&!teamOf(screen.game)&&<p className="match-summary" role="status">{screen.scores[0]===screen.scores[1]?'Draw — equal scores':name(screen.scores[0]>screen.scores[1]?0:1)+' wins by '+Math.abs(screen.scores[0]-screen.scores[1])+' points'} · Same stage and mode</p>}
           <div className="results">
             {screen.scores.map((score, i) => {
               const r = screen.rewards[i], top = screen.scores.length === 2 && score > screen.scores[1 - i] && !teamOf(screen.game);
@@ -640,6 +650,7 @@ function App() {
                   <h2>{top && <span className="crown">👑 </span>}{name(i)}</h2>
                   <p className="score num"><CountUp to={score} /></p>
                   {!screen.practice && <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>}
+                  {(()=>{const m=metricsFromNotes(screen.game.id,screen.notes[i]);return m&&<div className="result-metrics"><span>Accuracy <b>{accuracy(m)===null?'—':accuracy(m)+'%'}</b></span><span>Best streak <b>{m.bestStreak}</b></span></div>;})()}
                   {screen.notes[i]?.length > 0 && <p className="dim num notes">{screen.notes[i].join(' · ')}</p>}
                   <p className="num">{screen.seconds[i]}s active · {screen.points[i]} activity points{!screen.practice && ` · +${r.xp} XP`}</p>{screen.practice && <p className="dim">Practice activity recorded separately; not saved to rankings.</p>}
                   <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
@@ -655,8 +666,8 @@ function App() {
           {breakDue()&&<p role="status" className="dim">Play-time reminder: take a recovery break when ready.</p>}
           <div className="row" style={{ justifyContent: 'center' }}>
             {workout?<button className="primary" onClick={()=>advanceRoutine(false,true)}>Continue routine</button>:<>
-            <button className="primary" disabled={!ready()} onClick={() => play(screen.game, screen.stage, screen.mode,screen.practice)}>Play again</button>
-            {screen.stage < (screen.practice?STAGES:open(screen.game, screen.mode)) && <button disabled={!ready()} onClick={() => play(screen.game, screen.stage + 1, screen.mode,screen.practice)}>Next stage →</button>}
+            <button className="primary" disabled={!ready()} onClick={() => play(screen.game, screen.stage, screen.mode,screen.practice,screen.practiceOptions)}>Play again</button>
+            {screen.stage < (screen.practice?STAGES:open(screen.game, screen.mode)) && <button disabled={!ready()} onClick={() => play(screen.game, screen.stage + 1, screen.mode,screen.practice,screen.practiceOptions)}>Next stage →</button>}
             <button onClick={() => go({ at: 'home' })}>Home</button><button onClick={()=>go({at:'fitness'})}>Fitness</button></>}
           </div>
         </div>

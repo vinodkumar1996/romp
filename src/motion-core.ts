@@ -33,10 +33,10 @@ const near=(h:MotionHand,d:Dot,r:number)=>h.seen&&Math.hypot(h.x-d.x,h.y-d.y)<=r
 function hit(s:PlayerState){s.resolved=true;s.hits++;s.streak++;s.best=Math.max(s.best,s.streak);s.score+=10;}
 function miss(s:PlayerState){s.resolved=true;s.misses++;s.streak=0;}
 export function closeCue(s:PlayerState,previous?:Cue){if(previous&&!previous.preview&&!s.resolved)miss(s);}
-export function stepPlayer(id:MotionId,s:PlayerState,c:Cue,input:Input,fraction:number,dt:number,stage:number,practice?:Practice){
+export function stepPlayer(id:MotionId,s:PlayerState,c:Cue,input:Input,fraction:number,dt:number,stage:number,practice?:Practice,radiusFactor=1){
  if(s.index!==c.index){s.index=c.index;s.resolved=false;s.hold=0;s.early=false;s.inside=false;}
  if(c.preview||s.resolved||!input.present)return;
- const radius=hitRadius(stage,practice);
+ const radius=hitRadius(stage,practice)*radiusFactor;
  const inside=input.hands.some(h=>near(h,c.target,radius)),entry=inside&&!s.inside;s.inside=inside;
  let condition=false,hold=.16;
  switch(id){

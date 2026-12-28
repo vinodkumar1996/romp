@@ -67,6 +67,23 @@ In **Stats**, the performance report shows 7-, 30- or 90-day ranked activity poi
 game time, round counts and personal records grouped by game, stage and mode. Older untimed
 rounds are counted separately; practice does not affect ranked records.
 
+## Training and local cups
+
+Open **Training & cups** for guided 20-second drills, a movement-focus recommendation, and
+recent cue statistics. Recommendations select a game and practice preset using recent cue accuracy
+(or a gentle starting drill if there is no history). The eight original 2D motion games offer
+20, 30, 45, 60 and 90-second practice rounds. Solo adaptive practice adjusts target tolerance
+and cue pace in bounded steps after four scored cues. Guided hints and adaptive practice are
+unranked; no stars, XP or tournament scores are awarded. The two legacy 3D games retain their
+original practice rules. Two-player practice uses fixed difficulty for comparability.
+
+Daily and weekly local cups rotate among the eight 2D titles, using each local player's best
+standard ranked stage-1 60-second score within the calendar period. Weekly cups start Monday.
+Equal scores share a rank; there is no online tournament service. Results, the training report,
+and CSV exports include completed cues, missed cues, accuracy and best streak where measured.
+Historical ranked motion notes are recognized; old practice records without metrics and legacy
+games do not invent cue statistics. New practice metrics are included in the existing JSON backup.
+
 ## Build and develop
 
 Requires Node.js 22+ and Git.
