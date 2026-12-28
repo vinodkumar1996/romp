@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PRACTICE, canResume, roundPoints, type Practice } from './gameplay.ts';
+import { CATEGORIES, GAME_CATEGORY, favoriteKey, filterLibrary, parseFavorites, type Category } from './library-ui.ts';
 import { MOTION_GAMES, type GameId } from './game-catalog.ts';
 import { motionGame } from './motion-stage.tsx';
 import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
@@ -76,10 +77,13 @@ function TrackingView() {
   useEffect(() => {
     grip.want = true; // this screen shows what the hand model reads, so it has to be running here too
     const trails: number[][][] = [[], [], [], []];
-    let raf = requestAnimationFrame(function draw() {
+    let lastDraw=0;
+    let raf = requestAnimationFrame(function draw(now) {
       raf = requestAnimationFrame(draw);
+      if(document.hidden||now-lastDraw<33)return;
+      lastDraw=now;
       const c = canvas.current!, video = document.querySelector('video')!, g = c.getContext('2d')!;
-      c.width = innerWidth; c.height = innerHeight;
+      if(c.width!==innerWidth||c.height!==innerHeight){c.width=innerWidth;c.height=innerHeight;}else g.clearRect(0,0,c.width,c.height);
       // The picture is shown with object-fit: cover, so frame coordinates map through the same crop.
       const k = Math.max(c.width / (video.videoWidth || 1), c.height / (video.videoHeight || 1));
       const at = ([x, y]: number[]) => [(x - 0.5) * video.videoWidth * k + c.width / 2, (y - 0.5) * video.videoHeight * k + c.height / 2];
@@ -175,9 +179,10 @@ function HandCursor() {
       else { trail.push({ t: now, x, y, target }); while (trail.length && now - trail[0].t > 450) trail.shift(); }
       el.current!.style.transform = `translate(${x}px, ${y}px)`;
 
-      const r = target?.isConnected ? target.getBoundingClientRect() : null;
+      const r = target?.isConnected && !target.disabled ? target.getBoundingClientRect() : null;
       const held = r && x > r.left - STICKY && x < r.right + STICKY && y > r.top - STICKY && y < r.bottom + STICKY;
-      const over = held ? target : (document.elementFromPoint(x, y)?.closest('button:not(:disabled)') as HTMLButtonElement | null);
+      const hit=document.elementFromPoint(x,y);
+      const over = hit?.closest('[data-touch-only],input,select') ? null : held ? target : (hit?.closest('button:not(:disabled):not([data-touch-only])') as HTMLButtonElement | null);
       if (over !== target) {
         target?.classList.remove('hot');
         over?.classList.add('hot');
@@ -213,9 +218,13 @@ const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 
 function Presence({ small }: { small: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), note = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    let raf = requestAnimationFrame(function draw() {
+    let lastDraw=0;
+    let raf = requestAnimationFrame(function draw(now) {
       raf = requestAnimationFrame(draw);
-      const c = canvas.current!, g = c.getContext('2d')!, W = (c.width = c.clientWidth * 2), H = (c.height = c.clientHeight * 2);
+      if(document.hidden||now-lastDraw<50)return;
+      lastDraw=now;
+      const c=canvas.current!,g=c.getContext('2d')!,W=c.clientWidth*2,H=c.clientHeight*2;
+      if(c.width!==W||c.height!==H){c.width=W;c.height=H;}else g.clearRect(0,0,W,H);
       let say = sim ? '' : 'Step into view';
       players.forEach((pl, i) => {
         if (!pl.present || !pl.body.length) return;
@@ -247,11 +256,37 @@ function Fps() {
 }
 function App() {
   const video = useRef<HTMLVideoElement>(null);
+  const libraryView=useRef<HTMLDivElement>(null);
   const [trackingFromStart,setTrackingFromStart] = useState(false);
   const [screen, setScreen] = useState<Screen>({ at: 'start' });
   const [error, setError] = useState('');
   const [db, setDb] = useState(() => load(sim));
   const [storageWarning, setStorageWarning] = useState(storageStatus.warning);
+  const [query,setQuery]=useState('');
+  const [category,setCategory]=useState<Category>('All');
+  const [favorites,setFavorites]=useState<GameId[]>(()=>{try{return parseFavorites(localStorage.getItem(favoriteKey(sim)));}catch{return [];}});
+  const [fullscreen,setFullscreen]=useState(!!document.fullscreenElement);
+  const [fsNotice,setFsNotice]=useState('');
+  const [online,setOnline]=useState(navigator.onLine);
+  const [offlineReady,setOfflineReady]=useState(!!navigator.serviceWorker?.controller);
+  useEffect(()=>{
+    const fs=()=>setFullscreen(!!document.fullscreenElement);
+    const net=()=>setOnline(navigator.onLine);
+    const sw=()=>setOfflineReady(!!navigator.serviceWorker?.controller);
+    document.addEventListener('fullscreenchange',fs);window.addEventListener('online',net);window.addEventListener('offline',net);
+    navigator.serviceWorker?.addEventListener('controllerchange',sw);
+    return()=>{document.removeEventListener('fullscreenchange',fs);window.removeEventListener('online',net);window.removeEventListener('offline',net);navigator.serviceWorker?.removeEventListener('controllerchange',sw);};
+  },[]);
+  const toggleFullscreen=async()=>{
+    setFsNotice('');
+    try { if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen(); }
+    catch { setFsNotice('Fullscreen needs a direct touch or click on a supported browser.'); }
+  };
+  const toggleFavorite=(id:GameId)=>{
+    const next=favorites.includes(id)?favorites.filter(g=>g!==id):[...favorites,id];
+    setFavorites(next);
+    try { localStorage.setItem(favoriteKey(sim),JSON.stringify(next)); }catch{setFsNotice('Favorites could not be saved on this device.');}
+  };
   const [starting, setStarting] = useState(false), startingRef = useRef(false);
   const [pauseReason, setPauseReason] = useState('');
   const [who, setWho] = useState([0, 1]); // profile index per player slot
@@ -348,10 +383,8 @@ function App() {
   const start = async () => {
     if (startingRef.current) return;
     startingRef.current = true; setStarting(true); setError('');
-    // Fullscreen first: it needs the tap's user-activation, which is gone once the camera prompt and model load finish.
-    try { void document.documentElement.requestFullscreen().catch(() => {}); } catch { /* not supported — play windowed */ }
     void audio().resume(); // same reason: games are later started by a hand-dwell, which is not a user gesture
-    void loadAudio(); // samples decode in the background; until then sounds fall back to synth blips
+    void loadAudio().catch(()=>{}); // samples decode in the background; until then sounds fall back to synth blips
     try { await startPose(video.current!); }
     catch (e) {
       stopPose();
@@ -403,6 +436,7 @@ function App() {
     update({ profiles: db.profiles.map((p) => (p === old ? next : p)), sessions: db.sessions.map((s) => (s.who === old ? { ...s, who: next } : s)), fitness:renameFitness(db.fitness,old,next) });
   };
 
+  const visibleGames=filterLibrary(GAMES,n,query,category,favorites);
   const slots = mode === 'solo' ? [0] : [0, 1];
   const clash = slots.length === 2 && name(0) === name(1);
   // A stage is open if any of the people about to play has opened it.
@@ -413,7 +447,7 @@ function App() {
       <video className={screen.at === 'tracking' ? 'mirror bright' : 'mirror'} ref={video} muted playsInline />
       {screen.at !== 'tracking' && <Backdrop ingame={screen.at === 'play'} />}
       {screen.at === 'start' && (
-        <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '2rem' }}>
+        <div className="screen start-screen" style={{ alignItems: 'center', justifyContent: 'safe center', textAlign: 'center', gap: '2rem' }}>
           <Logo huge />
           <h2>Romp · Motion Games</h2>
           <p className="dim">Ten motion-controlled games with camera tracking.</p>
@@ -422,21 +456,26 @@ function App() {
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
           </div>
           <button className="primary giant" disabled={starting} onClick={start}>{starting ? 'Starting camera…' : 'Start'}</button>
+          <p className="dim" role="status">{online?(offlineReady?'App shell saved on this device':'Online'):'Offline · camera models may need a previous online session'}</p>
           <button disabled={starting} onClick={()=>{setTrackingFromStart(true);go({at:'tracking'});}}>Camera and tracking settings</button>
           {error && <p className="error">{error}</p>}
         </div>
       )}
       {screen.at === 'home' && (
-        <div className="screen game-library">
-          <div className="row">
-            <Logo /><span className="pill">{sim ? 'Practice · separate scores' : 'Demo'}</span>
-            <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
+        <div className="screen game-library" ref={libraryView}>
+          <header className="library-header">
+            <div className="library-brand"><Logo /><span className="dim">{sim ? 'Simulation · separate scores' : 'Motion games'}</span></div>
+            <p className="dim num"><Fps /> · {online?'Online':'Offline'}</p>
+            <nav className="library-nav" aria-label="Main navigation">
+            <button className="ghost" data-touch-only onClick={toggleFullscreen}>{fullscreen?'Exit fullscreen':'Fullscreen'}</button>
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
             <button className="ghost" onClick={() => {setTrackingFromStart(false);go({ at: 'tracking' });}}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => {setWorkoutDone('');go({at:'fitness'});}}>Fitness</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
-          </div>
+            </nav>
+          </header>
+          {fsNotice&&<p className="error" role="status">{fsNotice}</p>}
           {storageWarning && <p className="error" role="status">{storageWarning}</p>}
           {error && <p className="error" role="alert">{error}</p>}
           <div className="top">
@@ -445,7 +484,7 @@ function App() {
                 {(Object.keys(MODES) as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}>{MODES[m]}</button>)}
               </div>
               {slots.map((i) => (
-                <div className="row" key={i} style={{ flexWrap: 'nowrap' }}>
+                <div className="row profile-row" key={i}>
                   <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
                   <span className="grow" />
                   <button className="ghost" onClick={() => cycle(i)}>Switch</button>
@@ -466,18 +505,34 @@ function App() {
               ))}
             </div>
           </div>
+          <section className="library-tools" aria-label="Game filters">
+            <div className="row"><h1 className="grow">Game library</h1><span className="dim" role="status">{visibleGames.length} of {GAMES.length} games</span>
+              <label className="library-search"><span>Search games</span><input type="search" placeholder="Name or movement…" value={query} onChange={e=>setQuery(e.target.value)} /></label>
+              {query&&<button className="ghost" data-touch-only onClick={()=>setQuery('')}>Clear</button>}
+            </div>
+            <div className="row category-row" aria-label="Categories">{CATEGORIES.map(c=><button key={c} aria-pressed={category===c} onClick={()=>setCategory(c)}>{c}</button>)}</div>
+          </section>
           <div className="cards">
-            {GAMES.filter((g) => g.maxPlayers >= n).map((g, i) => (
-              <button className="card" key={g.id} style={{ ...toneOf(g), ...vars({ '--i': i }) }} disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: open(g), mode: '' })}>
-                <span className="icon">{g.icon}</span>
+            {visibleGames.map((g) => (
+              <article className="game-tile" key={g.id} style={toneOf(g)}>
+              <button className="card" disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: open(g), mode: '' })}>
+                <span className="icon" aria-hidden="true">{g.icon}</span>
+                <span className="game-category">{GAME_CATEGORY[g.id]}</span>
                 <b>{g.name}</b>
                 <small>{g.blurb}</small>
                 <span className="meta num"><span className="pill">Stage {open(g)}</span><Stars n={bestStars(db.sessions, name(0), g.id, open(g))} /></span>
               </button>
+              <button className="favorite-button" data-touch-only aria-label={(favorites.includes(g.id)?'Remove ':'Add ')+g.name+(favorites.includes(g.id)?' from favorites':' to favorites')} aria-pressed={favorites.includes(g.id)} onClick={()=>toggleFavorite(g.id)}>{favorites.includes(g.id)?'♥':'♡'}</button>
+              </article>
             ))}
           </div>
+          {!visibleGames.length&&<div className="panel empty-library"><h2>No games match</h2><p className="dim">Try another category or search. Add favorites with the heart on a game tile.</p><button onClick={()=>{setQuery('');setCategory('All');}}>Show all games</button></div>}
         </div>
       )}
+      {screen.at==='home'&&<div className="library-scroll-controls" aria-label="Game library scrolling">
+        <button aria-label="Scroll game library up" onClick={()=>libraryView.current?.scrollBy({top:-Math.max(180,innerHeight*.55),behavior:'auto'})}>↑</button>
+        <button aria-label="Scroll game library down" onClick={()=>libraryView.current?.scrollBy({top:Math.max(180,innerHeight*.55),behavior:'auto'})}>↓</button>
+      </div>}
       {screen.at==='fitness' && <div className="screen tracking-screen fitness-screen">
         <div className="row"><h1 className="grow">Fitness</h1><span className="dim">Touch or mouse controls</span><button className="ghost" onClick={()=>go({at:'home'})}>← Back</button></div>
         {workoutDone&&<p role="status">{workoutDone}</p>}{storageWarning&&<p role="status" className="error">{storageWarning}</p>}
@@ -650,4 +705,7 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load',()=>{void navigator.serviceWorker.register('/sw.js').catch(()=>{});});
+}
 

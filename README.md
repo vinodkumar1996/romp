@@ -2,12 +2,12 @@
 
 **Original project by [@yem.cube on Instagram](https://www.instagram.com/yem.cube).** This is Vinod Kumar's unofficial personal-use fork of [harsha20599/romp](https://github.com/harsha20599/romp), not the full commercial product.
 
-**Your body is the controller.** The free public Romp demo includes two camera-controlled games:
+**Your body is the controller.** The fork includes ten camera-controlled games, including the two original demo games:
 
 - **Run** — lean, jump, and duck through a three-lane endless runner.
 - **Slice** — swipe through fruit and dodge bombs, with Arcade, Classic, and Zen modes.
 
-Play solo, together, or take turns. Stars, stages, activity points, daily quests, and profiles are saved on your device.
+Eight additional original 2D games cover reaching, reaction, balance, timing and memory. Play solo, together, or take turns. Stars, stages, activity points, daily quests, and profiles are saved on your device.
 
 This repository is the basic demo edition. It uses standard browser-managed camera capture and smoothed body tracking,
 without predictive hand positioning, automatic camera exposure tuning, or screen-delay calibration. Tracking quality
@@ -28,6 +28,20 @@ available under **Tracking → Press with**. Touch, mouse, and keyboard controls
 Use landscape orientation with the camera facing the room. On a TV, enable Game mode and turn motion smoothing off.
 Use a well-lit room so the camera can follow your hands.
 
+## Game library and offline use
+
+Filter by movement category, search by game name or movement, and save favorites with the heart
+(touch, mouse, or keyboard). Favorites are stored separately from ranked progress, and simulation
+favorites are isolated. Fullscreen is optional via the library navigation; mobile menus support portrait
+and landscape, while the legacy 3D games retain their 16:9 playfield.
+
+Use the browser's Add to Home Screen / Install action when available. The first successful online load
+installs a version-matched application shell in Cache Storage. If the browser retains that storage,
+the app and simulation mode can reopen offline. Camera models, WASM and other optional assets are
+cached only after successful online requests, so first-time camera setup and uncached legacy game
+assets may still require a connection. An app update installs in the background and activates when
+older app tabs are closed. Camera frames and progress records are not stored by the service worker.
+
 ## Build and develop
 
 Requires Node.js 22+ and Git.
@@ -38,7 +52,8 @@ cd romp
 npm ci
 npm run dev       # http://localhost:5180; add ?sim for mouse/keyboard play without a camera
 npm run check     # input, progression, and demo checks, then TypeScript
-npm run build     # creates dist/
+npm run build     # creates dist/ and versioned service worker
+node scripts/check-offline.mjs # verifies the built offline cache behavior
 npm run play      # serves dist/ on your network, port 4173
 ```
 
@@ -62,7 +77,7 @@ close a fist. Click or tap during a round to pause; Escape also pauses.
 
 ## Code map
 
-- `src/main.tsx` — menus, the two-game catalog, profiles, and results.
+- `src/main.tsx` — menus, the ten-game catalog, profiles, and results.
 - `src/games/run.ts`, `src/games/slice.ts` — the demo games.
 - `src/pose.ts`, `src/pose.worker.ts` — camera input and MediaPipe tracking, including two-player support.
 - `src/engine.ts` — the persistent PlayCanvas renderer and shared scene tools.
@@ -70,7 +85,7 @@ close a fist. Click or tap during a round to pause; Escape also pauses.
 - `src/meta.ts`, `src/stats.ts` — progression and local saved sessions. Existing saves are preserved.
 - `src/audio.ts` — sound effects and procedural background music.
 
-React draws the menus and HUD; PlayCanvas draws the games on one persistent WebGL canvas. Each game's code loads on
+React draws the menus, HUD and eight 2D games; PlayCanvas draws the two legacy games on one persistent WebGL canvas. Each game's code loads on
 demand. Camera processing stays on the device, and this demo does not upload tracking recordings or measurements.
 
 ## Assets
