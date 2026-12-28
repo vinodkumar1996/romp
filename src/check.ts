@@ -1,3 +1,5 @@
+import { makeBackup, readBackup, addProfile, renameProfile, removeProfile, resetHistory, resetAll, dataCounts, csvCell, rankedCsv, fitnessCsv, performanceReport, MAX_BACKUP_BYTES } from "./data-tools.ts";
+import { replaceDb, savedCopy, type Db } from "./stats.ts";
 import { CATEGORIES, GAME_CATEGORY, filterLibrary, favoriteKey, parseFavorites, menuDwell } from "./library-ui.ts";
 import { GAME_IDS, MOTION_GAMES } from './game-catalog.ts';
 import { cueAt, duration, period, freshPlayer, stepPlayer, closeCue, type Input } from './motion-core.ts';
@@ -304,3 +306,70 @@ assert.equal(menuDwell(true,true,false,10000,4000),false);
 assert.equal(menuDwell(false,false,false,0,4000),true);
 assert.equal(menuDwell(false,true,false,4001,4000),true);
 assert.equal(menuDwell(false,true,true,10000,4000),false);
+
+// Phase 7: strict, isolated data exchange, profile operations and fail-closed storage.
+const dn=new Date(2026,5,10,12).getTime(),db7:Db={profiles:['A','B'],sessions:[
+ {who:'A',game:'run',t:dn-3600000,score:500,points:10,stage:1,stars:1,seconds:50,xp:40},
+ {who:'A',game:'run',t:dn,score:900,points:20,stage:1,stars:2,seconds:60,xp:70,notes:['=HYPERLINK("bad")']},
+ {who:'A',game:'run',t:dn,score:300,points:8,stage:2,variant:'team'},
+ {who:'A',game:'bonus:2026-06-10:pts60',t:dn,score:0,points:0,xp:40},
+ {who:'B',game:'slice',t:dn,score:-5,points:1,seconds:30}
+],fitness:normalizeFitness({logs:[{who:'A',kind:'run',t:dn,seconds:30,points:3},{who:'B',kind:'rest',t:dn,seconds:10,points:0}]},['A','B'])};
+const backup7=makeBackup(db7,false,dn);
+assert.deepEqual(readBackup(backup7,false).db,db7);
+assert.throws(()=>readBackup(backup7,true),/other play mode/);
+assert.throws(()=>readBackup(backup7.replace('"version": 1','"version": 99'),false),/version/);
+assert.throws(()=>readBackup(JSON.stringify(db7),false),/Unversioned/);
+assert.deepEqual(readBackup(JSON.stringify(db7),false,true).db,db7);
+assert.throws(()=>readBackup('{bad',false),/valid JSON/);
+assert.throws(()=>readBackup(' '.repeat(MAX_BACKUP_BYTES+1),false),/larger/);
+const badBackup=(data:unknown)=>JSON.stringify({...JSON.parse(backup7),data});
+assert.throws(()=>readBackup(badBackup({...db7,profiles:['A','A']}),false),/duplicate/);
+assert.throws(()=>readBackup(badBackup({...db7,sessions:[{...db7.sessions[0],who:'Unknown'}]}),false),/Invalid session/);
+assert.throws(()=>readBackup(badBackup({...db7,sessions:[{...db7.sessions[0],game:'__proto__'}]}),false),/Invalid session/);
+assert.throws(()=>readBackup(badBackup({...db7,sessions:[{...db7.sessions[0],stage:6}]}),false),/Invalid session/);
+assert.throws(()=>readBackup(badBackup({...db7,fitness:{...db7.fitness,logs:[{who:'A',kind:'unknown',t:dn,seconds:30,points:3}]}}),false),/Invalid fitness log/);
+assert.throws(()=>readBackup(badBackup({...db7,fitness:{...db7.fitness,prefs:[{...db7.fitness!.prefs[0],steps:[]}]}}),false),/Empty workout/);
+assert.equal(addProfile(db7,'  C  ').profiles.at(-1),'C');
+assert.throws(()=>addProfile(db7,'a'),/already exists/);
+assert.throws(()=>addProfile(db7,'\u0001'),/name/);
+const renamed7=renameProfile(db7,'A','Vinod');
+assert.equal(renamed7.sessions.filter(s=>s.who==='Vinod').length,4);
+assert.equal(renamed7.fitness!.logs[0].who,'Vinod');
+assert.equal(renamed7.fitness!.prefs[0].who,'Vinod');
+const removed7=removeProfile(db7,'A');
+assert.deepEqual(removed7.profiles,['B']);assert.equal(removed7.sessions.length,1);assert.equal(removed7.fitness!.logs.length,1);
+assert.throws(()=>removeProfile(removed7,'B'),/at least one/);
+assert.equal(resetHistory(db7,'A').sessions.length,1);
+assert.equal(resetHistory(db7).sessions.length,0);
+assert.equal(resetHistory(db7).fitness!.prefs.length,2);
+assert.equal(resetHistory(db7).fitness!.logs.length,0);
+assert.equal(resetAll().profiles.length,3);
+assert.deepEqual(dataCounts(db7),{profiles:2,rounds:4,logs:2});
+assert.equal(csvCell('  =1+1'),'"\'  =1+1"');
+assert.equal(csvCell('x,"y"'),'"x,""y"""');
+assert.equal(csvCell(-5),'"-5"');
+assert.ok(!rankedCsv(db7).includes('bonus:'));assert.ok(rankedCsv(db7,'A').includes("'=HYPERLINK"));assert.ok(!rankedCsv(db7,'A').includes('"B"'));
+assert.ok(fitnessCsv(db7).includes('"practice"'));assert.ok(fitnessCsv(db7).includes('"ranked"'));assert.ok(fitnessCsv(db7).includes('"timer_or_routine"'));
+const pr7=performanceReport(db7,'A','run',7,dn);
+assert.equal(pr7.rounds,3);assert.equal(pr7.points,38);assert.equal(pr7.seconds,110);assert.equal(pr7.untimed,1);
+assert.equal(pr7.records.length,2);assert.equal(pr7.records[0].best,900);assert.equal(pr7.records[0].latest-pr7.records[0].first,400);
+assert.equal(pr7.daily.length,7);assert.equal(pr7.daily.at(-1)!.points,38);
+const storage7=new Map<string,string>();let failKey='';
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:(k:string)=>storage7.get(k)??null,setItem:(k:string,v:string)=>{if(k===failKey)throw Error('quota');storage7.set(k,v);}}});
+storage7.set(storageKey(false),JSON.stringify(db7));storage7.set(storageKey(true),JSON.stringify({profiles:['Sim'],sessions:[]}));
+const old7=load(false);
+assert.ok(replaceDb(renamed7,old7,false));
+assert.deepEqual(JSON.parse(savedCopy(false,'previous')!),db7);
+assert.equal(JSON.parse(storage7.get(storageKey(true))!).profiles[0],'Sim');
+const before7=storage7.get(storageKey(false));
+failKey=storageKey(false)+'.previous';
+assert.equal(replaceDb(db7,renamed7,false),false);assert.equal(storage7.get(storageKey(false)),before7);
+failKey=storageKey(false);
+assert.equal(replaceDb(db7,renamed7,false),false);assert.equal(storage7.get(storageKey(false)),before7);
+failKey='';storage7.set(storageKey(false),JSON.stringify(db7));
+assert.equal(replaceDb(renamed7,db7,false),false);
+assert.equal(save(renamed7,false),false);assert.equal(storage7.get(storageKey(false)),JSON.stringify(db7));
+storage7.set(storageKey(false),'{bad');load(false);
+assert.equal(savedCopy(false,'recovery'),'{bad');assert.ok(replaceDb(db7,resetAll(),false));assert.equal(savedCopy(false,'previous'),'{bad');
+console.log('data backup, profile, reports, CSV and replacement tests ok');

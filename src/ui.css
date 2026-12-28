@@ -346,3 +346,24 @@ body {font-family:Fredoka,system-ui,sans-serif;}
 .library-scroll-controls{position:fixed;right:1.4rem;bottom:.8rem;display:flex;gap:.4rem;z-index:6;}
 .library-scroll-controls button{min-width:44px;min-height:44px;padding:.25rem .9rem;background:#132438;border:1px solid #58738c;border-radius:.65rem;box-shadow:none;}
 @media(max-width:760px){.library-scroll-controls{display:none;}}
+
+/* Phase 7: local data management and comparable performance reports. */
+.data-layout {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+.data-panel {min-width:0;gap:12px;font-size:max(15px,1.15rem);}
+.data-panel h2{font-size:max(20px,1.5rem);}
+.data-panel label{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;}
+.data-panel input,.data-panel select{font:inherit;color:var(--ink);background:var(--night);border:1px solid #58738c;border-radius:8px;padding:9px;min-height:44px;max-width:100%;min-width:0;user-select:text;}
+.data-panel input:not([type=file]){flex:1 1 150px;}
+.data-panel input[type=file]{width:100%;}
+.data-panel select{max-width:100%;flex:1 1 120px;}
+.data-panel button{font-size:inherit;padding:8px 14px;}
+.data-panel .danger{background:#481d2e;color:#ffdae0;border-color:#b95e75;}
+.data-panel .danger:hover{background:#74314a;}
+.data-wide{grid-column:1/-1;}
+.data-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+.data-kpis div{padding:12px;background:var(--night);border-radius:10px;display:flex;flex-direction:column;gap:5px;}
+.data-kpis strong{color:var(--cyan);font-size:1.65em;overflow-wrap:anywhere;}
+.data-table{overflow-x:auto;}
+.performance-report .fitness-chart{min-height:130px;}
+@media(max-width:800px){.data-layout{grid-template-columns:minmax(0,1fr);}.data-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.data-panel .row>button{flex:1 1 auto;}.data-panel{padding:12px;}}
+.data-notice{position:sticky;top:0;z-index:3;background:var(--night);padding:8px;border-radius:8px;border:1px solid var(--panel-line);}
