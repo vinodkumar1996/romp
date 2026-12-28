@@ -1,3 +1,5 @@
+import { GAME_IDS, MOTION_GAMES } from './game-catalog.ts';
+import { cueAt, duration, period, freshPlayer, stepPlayer, closeCue, type Input } from './motion-core.ts';
 import { normalizeFitness, normalizePrefs, defaultSteps, stepSeconds, renameFitness, fitnessReport, timerRemaining } from "./fitness.ts";
 import { practiceRules, gameplaySeconds, roundPoints, canResume, startLives, loseLife, eliminated } from "./gameplay.ts";
 import { sessionHistory, sessionTotals } from "./stats.ts";
@@ -128,7 +130,7 @@ assert.ok(daily[0].have === Math.min(daily[0].goal, 120));
 }
 
 // The public demo must offer only playable games, goals, and attainable badges.
-assert.deepEqual(Object.keys(STARS).sort(), ['run', 'slice']);
+assert.deepEqual(Object.keys(STARS).sort(), [...GAME_IDS].sort());
 assert.deepEqual(readdirSync(new URL('./games/', import.meta.url)).sort(), ['run.ts', 'slice.ts']);
 const shell = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
 assert.deepEqual([...shell.matchAll(/import\('\.\/games\/([^']+)\.ts'\)/g)].map((m) => m[1]).sort(), ['run', 'slice']);
@@ -139,7 +141,7 @@ for (const badge of BADGES.filter((b) => b.id.startsWith('stars'))) {
   assert.ok(Number(badge.id.slice(5)) <= maxStars);
   assert.ok(badgesOf(completed, 'A').includes(badge.id));
 }
-// Every day must be completable using only the two demo games, even with old game history.
+// Every day must be completable using the catalogued games, even with old game history.
 for (let day = 1; day <= 366; day++) {
   const now = new Date(2026, 0, day, 12).getTime();
   const games = Object.keys(STARS).flatMap((game) => [0, 1].map(() => ({ ...played(game, 1, 100000, 100), t: now })));
@@ -247,5 +249,37 @@ assert.equal(timerRemaining(2000,500,false,false),2000);
 assert.equal(timerRemaining(2000,3000,true,false),0);
 assert.equal(parseDb(JSON.stringify({profiles:["A"],sessions:[],fitness:fdata})).fitness!.logs.length,4);
 assert.equal(parseDb(JSON.stringify({profiles:["A"],sessions:[]})).fitness,undefined);
+// Phase 5: deterministic motion cues and scoring for eight original games.
+assert.equal(GAME_IDS.length,10);
+for(const g of MOTION_GAMES) {
+ const id=g.id;
+ for(let stage=1;stage<=5;stage++){
+  const p=freshPlayer();let last;
+  const gap=period(id,stage),length=duration();
+  for(let i=0;i<Math.floor(length/gap);i++){
+   const c=cueAt(id,i,stage);
+   assert.deepEqual(c,cueAt(id,i,stage));
+   if(last)closeCue(p,last);
+   last=c;
+   const input:Input={present:true,hands:[{...c.target,seen:true,speed:2},{...(c.other??c.target),seen:true,speed:2}],steer:c.target.x,low:false};
+   if(id==='motionmix'){input.steer=c.action==='left'?-.65:c.action==='right'?.65:0;input.low=c.action==='duck';if(c.action==='raise')input.hands.forEach(h=>h.y=.7);}
+   for(let frame=0;frame<40;frame++)stepPlayer(id,p,c,input,id==='orbitbeat'?.63:id==='signal'?.8:.5,.03,stage);
+  }
+  assert.ok(p.score>=starGoals(id,stage)[2],id+' stage '+stage+' max '+p.score);
+  assert.equal(p.score,p.hits*10);
+  assert.ok(period(id,stage,'gentle')>=period(id,stage,'challenge'));
+ }
+ const a=freshPlayer(),b=freshPlayer(),c=cueAt(id,1,1);
+ const blank:Input={present:false,hands:[{x:0,y:0,seen:false,speed:0},{x:0,y:0,seen:false,speed:0}],steer:0,low:false};
+ stepPlayer(id,a,c,blank,.8,.5,1);
+ assert.equal(a.score,0);assert.equal(b.score,0);
+}
+const sig=cueAt('signal',0,1),ss=freshPlayer();
+const input:Input={present:true,hands:[{...sig.target,seen:true,speed:1},{x:0,y:0,seen:false,speed:0}],steer:0,low:false};
+stepPlayer('signal',ss,sig,input,.1,.1,1);stepPlayer('signal',ss,sig,input,.8,.3,1);
+assert.equal(ss.score,0);assert.equal(ss.misses,1);
+const allFitness=normalizeFitness({logs:MOTION_GAMES.map(g=>({who:'A',t:fnow,kind:g.id,seconds:30,points:1}))},['A']);
+assert.equal(fitnessReport([],allFitness,'A',7,fnow).play,240);
+assert.equal(allFitness.logs.length,8);
 console.log('ok');
 

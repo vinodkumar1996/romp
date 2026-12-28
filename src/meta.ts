@@ -1,10 +1,12 @@
 // Progression: stars, stages, XP and levels, achievements, daily challenges.
 // Everything is *derived* from the list of sessions — there is no second copy of progress to fall out of sync.
+import { MOTION_GAMES } from './game-catalog.ts';
 import { DAY_GOAL, summary, type Session } from './stats.ts';
 
 // Score needed for 1, 2 and 3 stars at stage 1. Guesses until real scores come in — this table is the tuning knob.
 export const STARS: Record<string, [number, number, number]> = {
   slice: [40, 80, 130], run: [400, 900, 1500],
+  ...Object.fromEntries(MOTION_GAMES.map(g=>[g.id,g.id==='echo'?[30,60,90]:[40,80,110]])),
 };
 export const STAGES = 5;
 export const hardness = (stage: number) => 1 + (stage - 1) * 0.22; // games multiply speeds and spawn rates by this
@@ -46,7 +48,7 @@ const dayOf = (t: number) => new Date(t).toLocaleDateString('en-CA');
 type Ctx = { all: Session[]; who: string; games: Session[]; now: number };
 export const BADGES: { id: string; name: string; how: string; test: (c: Ctx) => boolean }[] = [
   { id: 'first', name: 'First steps', how: 'Finish your first game', test: (c) => c.games.length >= 1 },
-  { id: 'explorer', name: 'Explorer', how: 'Play every game once', test: (c) => Object.keys(STARS).every((g) => c.games.some((s) => s.game === g)) },
+  { id: 'explorer', name: 'Explorer', how: 'Complete Run and Slice', test: (c) => ['run','slice'].every(g=>c.games.some(s=>s.game===g)) },
   { id: 'century', name: 'Century', how: 'Earn 100 activity points in a day', test: (c) => summary(c.all, c.who, c.now).today >= 100 },
   { id: 'double', name: 'Double century', how: 'Earn 200 activity points in a day', test: (c) => summary(c.all, c.who, c.now).today >= 200 },
   { id: 'streak3', name: 'Habit forming', how: `Hit ${DAY_GOAL} points 3 days running`, test: (c) => summary(c.all, c.who, c.now).streak >= 3 },
@@ -81,7 +83,7 @@ export function dailyChallenges(all: Session[], who: string, names: Record<strin
     [`pts${pts}`, `Earn ${pts} activity points`, pts, today.reduce((a, s) => a + s.points, 0)],
     [`stars:${gameA}`, `Get 2 stars in ${names[gameA] ?? gameA}`, 2, Math.max(0, ...today.filter((s) => s.game === gameA).map((s) => s.stars ?? 0))],
     gameB === gameA
-      ? ['variety', `Play ${ids.length} different games`, ids.length, new Set(today.filter((s) => ids.includes(s.game)).map((s) => s.game)).size]
+      ? ['variety', 'Play 3 different games', Math.min(3,ids.length), new Set(today.filter((s) => ids.includes(s.game)).map((s) => s.game)).size]
       : [`play:${gameB}`, `Play ${names[gameB] ?? gameB} twice`, 2, today.filter((s) => s.game === gameB).length],
   ];
   return list.map(([id, text, goal, have]) => ({ id: `${day}:${id}`, text, goal, have: Math.min(goal, have), done: have >= goal }));

@@ -33,7 +33,7 @@ export function FitnessDashboard({who, data, sessions, onSave, onStart, warning,
   </section>
  </div>;
 }
-const advice:Record<StepKind,string>={warmup:'Choose comfortable, easy movements to prepare for play. Move within your own range.',rest:'Take a break. Relax and drink water if needed.',cooldown:'Slow down and move gently if comfortable.',run:'Lean, duck or jump as the game requires. Choose another step if these movements are unsuitable.',slice:'Sweep your hands comfortably. Stay within your clear play area.'};
+const advice:Partial<Record<StepKind,string>>={warmup:'Choose comfortable, easy movements to prepare for play. Move within your own range.',rest:'Take a break. Relax and drink water if needed.',cooldown:'Slow down and move gently if comfortable.',run:'Lean, duck or jump as the game requires. Choose another step if these movements are unsuitable.',slice:'Sweep your hands comfortably. Stay within your clear play area.'};
 export function RoutineStep({step, index, total, ready, onDone, onSkip, onPlay}:{step:WorkoutStep;index:number;total:number;ready:boolean;onDone:()=>void;onSkip:()=>void;onPlay:()=>void}){
  const [left,setLeft]=useState(step.seconds*1000),[running,setRunning]=useState(false);
  const cb=useRef(onDone),fired=useRef(false);cb.current=onDone;
@@ -41,7 +41,7 @@ export function RoutineStep({step, index, total, ready, onDone, onSkip, onPlay}:
  const hide=()=>{if(document.hidden)setRunning(false);};document.addEventListener('visibilitychange',hide);
  return()=>{clearInterval(id);document.removeEventListener('visibilitychange',hide);};},[running]);
  useEffect(()=>{if(left<=0&&!fired.current&&!isGame(step)){fired.current=true;setRunning(false);cb.current();}},[left,step]);
- return <section className="panel routine-step"><p className="dim">Step {index+1} of {total}</p><h1>{STEP_LABEL[step.kind]}</h1><p>{advice[step.kind]}</p>
+ return <section className="panel routine-step"><p className="dim">Step {index+1} of {total}</p><h1>{STEP_LABEL[step.kind]}</h1><p>{advice[step.kind]??'Follow the movement cues at a comfortable pace.'}</p>
  {isGame(step)?<><h2>{PRACTICE[step.practice].label} · {stepSeconds(step)}s practice</h2><button className="primary" disabled={!ready} onClick={onPlay}>Play {STEP_LABEL[step.kind]}</button>{!ready&&<p className="dim">Step into camera view to play.</p>}</>:<><strong className="routine-clock num" role="timer">{fmt(Math.ceil(left/1000))}</strong><progress max={step.seconds*1000} value={step.seconds*1000-left}/><div className="row"><button className="primary" onClick={()=>setRunning(v=>!v)}>{running?'Pause timer':left===step.seconds*1000?'Start timer':'Resume timer'}</button><button onClick={()=>{setRunning(false);setLeft(step.seconds*1000);}}>Reset</button></div></>}
  <button onClick={onSkip}>Skip step (not logged)</button></section>;
 }
