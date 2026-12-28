@@ -1,5 +1,6 @@
 // Camera → MediaPipe Pose → up to two players with body-relative hands.
 // Games read the mutable `players` array every frame; nothing here touches React.
+import { settings, cameraConstraints, gain, percentile, neutralFrom, reachFrom, slowStreak, type CalibrationSample } from './tracking-settings.ts';
 import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 // x, y: -1..1 inside the player's own zone, y up. vx, vy: zone-units per second, measured at camera rate.
@@ -86,6 +87,7 @@ let nPlayers = 1;
 export const playerCount = () => nPlayers;
 let landmarker: PoseLandmarker | undefined;
 export function setPlayers(n: number) {
+  if (n !== nPlayers) reach.fill(null);
   nPlayers = n;
   players[1].present &&= n === 2;
   void landmarker?.setOptions({ numPoses: n });
@@ -122,12 +124,12 @@ export function palm(lm: NormalizedLandmark[], wrist: number): NormalizedLandmar
   return total > 0.05 ? { x: x / total, y: y / total, z: 0, visibility: lm[wrist].visibility ?? 1 } : lm[wrist];
 }
 
-export function handInZone(lm: NormalizedLandmark[], wrist: number, aspect: number, n: number, f = bodyFrame(lm, aspect)) {
+export function handInZone(lm: NormalizedLandmark[], wrist: number, aspect: number, n: number, f = bodyFrame(lm, aspect), slot = -1) {
   const w = palm(lm, wrist);
   const clamp = (v: number) => Math.max(-1, Math.min(1, v));
   return {
-    x: clamp((mx(w, aspect) - f.x) / f.sw / tuning.reachX[n - 1]),
-    y: clamp(((f.y - w.y) / f.sw - tuning.centerY) / tuning.reachY),
+    x: clamp((mx(w, aspect) - f.x) / f.sw / (reach[slot]?.x ?? tuning.reachX[n - 1]) * gain(settings.sensitivity)),
+    y: clamp(((f.y - w.y) / f.sw - tuning.centerY) / (reach[slot]?.y ?? tuning.reachY) * gain(settings.sensitivity)),
     seen: seen(w),
   };
 }
@@ -189,6 +191,7 @@ const resetFilters = (F: ReturnType<typeof mkFilters>) =>
 const prev: (NormalizedLandmark[] | null)[] = [null, null];
 const lastApply = [0, 0], strangers = [0, 0]; // strangers: readings in a row that belonged to the other side
 // Each player's own standing shoulder height: learned while they stand, re-learned if they walk to a new spot.
+const reach: ({x:number;y:number} | null)[] = [null, null];
 const stand = [{ y: NaN, x: NaN, since: 0, ratio: 0 }, { y: NaN, x: NaN, since: 0, ratio: 0 }];
 // `now` is when the frame was captured, so every reading carries its true age and speeds use true frame spacing.
 // With two players each has a tracker of their own, looking at their own side of the picture (see startWorker): a
@@ -228,7 +231,7 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     const f = { x: F.fx.next(raw.x, dt), y: F.fy.next(raw.y, dt), sw: F.sw.next(raw.sw, dt) };
     pl.frame = { ...f, aspect };
     WRISTS.forEach((w, h) => {
-      const hf = F.hands[h], r = handInZone(lm, w, aspect, nPlayers, f);
+      const hf = F.hands[h], r = handInZone(lm, w, aspect, nPlayers, f, i);
       if (r.seen) {
         hf.lost = 0;
         pl.hands[h] = { x: hf.x.next(r.x, dt), y: hf.y.next(r.y, dt), vx: hf.x.v, vy: hf.y.v, seen: true, t: now };
@@ -280,13 +283,41 @@ export function wantCutout(on: boolean) {
 }
 
 // camFps vs the pose fps tells you which side is the bottleneck; grab = copying the frame out, model = the tracker itself.
-export const track = { lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
+export const track = { adaptive: "Ready", samples: 0, p50: 0, p95: 0, lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
 
 // Fist-to-press. The pose model cannot see fingers, so while a menu wants it (`want`), the palm of the pointing hand
 // is cropped out of the frame and sent to a hand model after each pose result. Games never set `want`: zero cost in play.
 export const grip = { want: false, hand: 1, closed: false, curl: 0, seenAt: 0, busy: false }; // ms from camera frame to usable pose — shown next to the fps on the home screen
 
 export const feed = { video: null as HTMLVideoElement | null }; // the live camera element, for the Mirror look
+const latency: number[] = [];
+function recordLatency(ms: number) {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  latency.push(ms); if (latency.length > 120) latency.shift();
+  track.samples = latency.length; track.p50 = percentile(latency,.5); track.p95 = percentile(latency,.95);
+}
+export function applyTuning() {
+  const g = gain(settings.sensitivity);
+  tuning.model = settings.model;
+  tuning.handCalm = settings.smoothing === 'steady' ? .9 : settings.smoothing === 'quick' ? 2.5 : 1.5;
+  tuning.handQuick = settings.smoothing === 'steady' ? 4 : settings.smoothing === 'quick' ? 9 : 6;
+  tuning.leanFull = .45/g; tuning.shiftFull = .7/g;
+  tuning.jump = .3/g; tuning.crouch = -.6/g;
+}
+export function calibrationSample(slot: number): CalibrationSample | null {
+  const p = players[slot], lm = prev[slot];
+  if (!p?.present || !lm || performance.now()-lastApply[slot] > 500 || ![0,11,12,23,24,27,28].every(k=>seen(lm[k]))) return null;
+  const f = bodyFrame(lm,p.frame.aspect);
+  return { t:lastApply[slot], ...f, hands: [15,16].filter(k=>seen(lm[k])).map(k=>{const w=palm(lm,k); return [(mx(w,p.frame.aspect)-f.x)/f.sw,(f.y-w.y)/f.sw];}) };
+}
+export function calibrate(slot: number, kind: 'neutral'|'reach', samples: CalibrationSample[]) {
+  if (kind === 'neutral') {
+    const n=neutralFrom(samples); if (!n) return false;
+    Object.assign(stand[slot], {...n,since:performance.now()}); resetFilters(filters[slot]);
+  } else { const r=reachFrom(samples); if (!r) return false; reach[slot]=r; resetFilters(filters[slot]); }
+  return true;
+}
+export function resetCalibration(slot: number) { reach[slot]=null; stand[slot].x=stand[slot].y=NaN; resetFilters(filters[slot]); }
 export const trackerStatus = { error: '' };
 let cameraStream: MediaStream | null = null, partnerTrack: MediaStreamTrack | null = null;
 let callbackId = 0, generation = 0, lastReading = 0;
@@ -315,21 +346,24 @@ export function stopPose() {
 function failTracker(message: string) { trackerStatus.error = message; stopPose(); }
 export async function startPose(video: HTMLVideoElement) {
   trackerStatus.error = '';
+  applyTuning();
   if (sim) { if (!simStarted) { simStarted = true; startSim(); } return; }
   if (cameraStream) return;
   const epoch = ++generation;
+  latency.length=0; Object.assign(track,{lag:0,p50:0,p95:0,samples:0,camFps:0,modelMs:0,grabMs:0,fps2:0,model2:0,adaptive:settings.adaptive?'Monitoring':'Off'}); perf.fps=0;
+  reach.fill(null);
   feed.video = video;
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and a supported browser');
   if (!video.requestVideoFrameCallback) throw new Error('This browser does not support camera frame callbacks. Update Chrome and retry.');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 720, frameRate: { ideal: 30 } } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(settings), audio: false });
     if (epoch !== generation) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera startup cancelled'); }
     cameraStream = stream; video.srcObject = stream;
     const cam = stream.getVideoTracks()[0];
     cam.addEventListener('ended', () => { if (epoch === generation) failTracker('Camera disconnected. Reconnect the camera and Start again.'); }, { once: true });
     await video.play();
-    const settings = cam.getSettings();
-    track.camera = `${settings.width}×${settings.height} @${Math.round(settings.frameRate ?? 0)}`;
+    const actual = cam.getSettings();
+    track.camera = `${actual.width}×${actual.height} @${Math.round(actual.frameRate ?? 0)}`;
     const model = `/models/pose_landmarker_${tuning.model}.task`;
     if (!(await startWorker(video, model, cam).catch(() => false))) {
       if (epoch !== generation) throw new Error('Camera startup cancelled');
@@ -337,7 +371,17 @@ export async function startPose(video: HTMLVideoElement) {
     }
     if (epoch !== generation) throw new Error('Camera startup cancelled');
     lastReading = performance.now();
-    watchdog = setInterval(() => { if (!document.hidden && performance.now() - lastReading > 8000) failTracker('Tracking stopped responding. Start again to reconnect.'); }, 1000);
+    const began = performance.now(); let streak=0, reduced=false;
+    watchdog = setInterval(() => {
+      if (!document.hidden && performance.now()-lastReading > 8000) { failTracker('Tracking stopped responding. Start again to reconnect.'); return; }
+      streak = slowStreak(streak, perf.fps, document.hidden, performance.now()-began);
+      if (!settings.adaptive || reduced || streak < 5 || (settings.resolution <= 480 && settings.fps <= 24)) return;
+      reduced=true; track.adaptive='Reducing camera load…';
+      void cam.applyConstraints(cameraConstraints({...settings, resolution: Math.min(settings.resolution,480) as 360|480, fps:24})).then(()=>{
+        if(epoch!==generation)return;
+        const a=cam.getSettings(); track.camera=`${a.width}×${a.height} @${Math.round(a.frameRate??0)}`; track.adaptive='Lower quality requested';
+      }).catch(()=>{if(epoch===generation)track.adaptive='Camera rejected adjustment';});
+    }, 1000);
   } catch (err) { if (epoch === generation) stopPose(); throw err; }
 }
 let simStarted = false;
@@ -416,7 +460,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
     apply(m.landmarks, aspect, t, m.seat ?? -1);
     if (m.seat === 0 && strangers[0] > 20) { strangers[0] = 0; w.postMessage({ type: 'relook' }); }
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
-    track.lag += (now - t - track.lag) * 0.1;
+    recordLatency(now-t); track.lag += (now - t - track.lag) * 0.1;
     track.modelMs += (m.ms - track.modelMs) * 0.1;
     // The mask is a luxury. If the tracker cannot hold ~17 frames a second with it on, for four seconds running,
     // it goes — for the rest of the session — and players are drawn as characters instead. Tracking speed is the game.
@@ -534,7 +578,7 @@ async function startInline(video: HTMLVideoElement, model: string) {
     const now = performance.now();
     try { apply(landmarker.detectForVideo(video, now).landmarks, video.videoWidth / video.videoHeight, now); lastReading = now; } catch { failTracker('Tracking stopped. Start again to reconnect.'); return; }
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
-    track.lag += (performance.now() - now - track.lag) * 0.1;
+    const ms=performance.now()-now; recordLatency(ms); track.lag += (ms-track.lag)*0.1; track.modelMs += (ms-track.modelMs)*0.1; track.camFps=perf.fps;
     last = now;
     callbackId = video.requestVideoFrameCallback(tick);
   };
