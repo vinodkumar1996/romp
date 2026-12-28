@@ -16,3 +16,7 @@ export function filterLibrary<T extends {id:GameId; name:string; blurb:string; m
   return games.filter(g=>g.maxPlayers>=n && (category==='All'||(category==='Favorites'?favorites.includes(g.id):GAME_CATEGORY[g.id]===category))
     && words.every(w=>[g.name,g.blurb,GAME_CATEGORY[g.id]].join(' ').toLowerCase().includes(w)));
 }
+// A real camera user can choose dwell or fall back when the hand model is blind.
+// In mouse simulation, clicks stay explicit even when the pointer is stationary.
+export const menuDwell = (simulation:boolean,fistMode:boolean,sees:boolean,blindFor:number,blindAfter:number) =>
+  !simulation && (!fistMode || (!sees && blindFor>blindAfter));
