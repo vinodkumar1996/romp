@@ -423,3 +423,19 @@ assert.ok(badgesOf(db8.sessions,'A').includes('cue-precision'));
 assert.ok(badgesOf(db8.sessions,'A').includes('cue-streak'));
 assert.ok(!badgesOf([], 'A').includes('cue-streak'));
 console.log('advanced practice, metrics, cups and badges ok');
+
+// Phase 9: compatibility, actionable errors, and late resource disposal.
+const {cameraError,freshVideoFrame,bounded}=await import('./device.ts');
+assert.match(cameraError(new DOMException('blocked','NotAllowedError')), /permission denied/i);
+assert.match(cameraError(new DOMException('busy','NotReadableError')), /busy/i);
+assert.match(cameraError(new DOMException('absent','NotFoundError')), /No camera/i);
+assert.match(cameraError(new DOMException('bad','OverconstrainedError')), /unsupported/i);
+assert.equal(freshVideoFrame(1,1,4),false);
+assert.equal(freshVideoFrame(1,2,1),false);
+assert.equal(freshVideoFrame(1,2,2),true);
+assert.equal(freshVideoFrame(1,NaN,4),false);
+assert.equal(await bounded(Promise.resolve(9),100),9);
+let release!: (v:number)=>void, disposed=0;
+await assert.rejects(bounded(new Promise<number>(r=>{release=r;}),5,v=>disposed=v),{name:'TimeoutError'});
+release(7);await Promise.resolve();assert.equal(disposed,7);
+console.log('device readiness, camera error mapping, frame fallback and startup timeout ok');

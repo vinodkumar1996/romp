@@ -142,3 +142,11 @@ Third-party assets retain their own licenses. See `CREDITS.md` and `public/asset
 **Commercial use** needs written approval first. Ask [@yem.cube on Instagram](https://www.instagram.com/yem.cube).
 This covers every version, including older Romp releases. Third-party parts keep their own licenses.
 Full terms: [LICENSE](LICENSE).
+
+### Phase 9: device readiness and release quality
+
+Open **Device setup** before starting a real camera or from the library. The wizard checks HTTPS, camera support, video frame delivery, worker acceleration, WebGL 2, local storage and fullscreen without requesting camera access. Connect explicitly, check player/hand visibility and use Tracking for calibration. Permission denial, busy or missing cameras and startup timeouts have actionable recovery messages. Disconnect releases camera resources; player history is unchanged. Older browsers without native video-frame callbacks use decoded-frame polling; the inline route remains available where worker acceleration is unsupported. Display FPS in setup is a local estimate, not end-to-end motion latency.
+
+Romp runs on a camera-equipped phone/tablet/computer; mirror or cast that device to a TV. A TV browser without camera access is not a supported substitute. Physical iOS/Android and TV/casting validation still requires the actual hardware.
+
+Quality commands: `npm run check`, `npm run build`, `node scripts/check-offline.mjs`. With the preview running, `npx playwright install chromium webkit`, then `node scripts/check-health.mjs` and `BROWSER=chromium node scripts/check-browser.mjs` (or `BROWSER=webkit`). Browser tests use isolated simulated scores and mocked camera denial. The GitHub Actions quality workflow runs both browser engines; the health workflow checks the public static release manifest and compiled files daily and on demand. It does not send camera or profile data. Render remains a static site; the manifest is a static availability check, not an API or hardware health probe.

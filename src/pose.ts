@@ -1,6 +1,7 @@
 // Camera → MediaPipe Pose → up to two players with body-relative hands.
 // Games read the mutable `players` array every frame; nothing here touches React.
 import { settings, cameraConstraints, gain, percentile, neutralFrom, reachFrom, slowStreak, type CalibrationSample } from './tracking-settings.ts';
+import { bounded, freshVideoFrame } from './device.ts';
 import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 // x, y: -1..1 inside the player's own zone, y up. vx, vy: zone-units per second, measured at camera rate.
@@ -320,14 +321,16 @@ export function calibrate(slot: number, kind: 'neutral'|'reach', samples: Calibr
 export function resetCalibration(slot: number) { reach[slot]=null; stand[slot].x=stand[slot].y=NaN; resetFilters(filters[slot]); }
 export const trackerStatus = { error: '' };
 let cameraStream: MediaStream | null = null, partnerTrack: MediaStreamTrack | null = null;
-let callbackId = 0, generation = 0, lastReading = 0;
+let callbackId = 0, callbackMode: 'video'|'animation' = 'video', generation = 0, lastReading = 0;
 let watchdog: ReturnType<typeof setInterval> | undefined;
+const resetWatchdog=()=>{lastReading=performance.now();};
 let startingWorker: Worker | null = null, cancelWorkerStart: (() => void) | null = null;
 let closeWaiting: (() => void) | null = null;
 export function stopPose() {
   generation++;
   clearInterval(watchdog);
-  if (callbackId && feed.video) feed.video.cancelVideoFrameCallback?.(callbackId);
+  globalThis.document?.removeEventListener('visibilitychange',resetWatchdog);
+  if (callbackId) { if(callbackMode==='video')feed.video?.cancelVideoFrameCallback?.(callbackId);else cancelAnimationFrame(callbackId); }
   callbackId = 0;
   cancelWorkerStart?.(); cancelWorkerStart = null;
   startingWorker?.terminate(); startingWorker = null;
@@ -343,6 +346,21 @@ export function stopPose() {
   for (const [i, player] of players.entries()) { player.present = false; player.hands.forEach(h => { h.seen = false; h.vx = h.vy = 0; }); prev[i] = null; resetFilters(filters[i]); stand[i].x = stand[i].y = NaN; }
   grip.closed = grip.busy = false; grip.seenAt = 0;
 }
+// Safari/older embedded browsers may lack requestVideoFrameCallback. Only process fresh decoded frames.
+function frameScheduler(video:HTMLVideoElement, epoch:number, tick:(now:number,meta?:VideoFrameCallbackMetadata)=>void){
+  let previous=-1;
+  if(typeof video.requestVideoFrameCallback==='function'){
+    callbackMode='video';
+    return ()=>{callbackId=video.requestVideoFrameCallback(tick);};
+  }
+  callbackMode='animation';
+  const schedule=()=>{callbackId=requestAnimationFrame(now=>{
+    if(epoch!==generation)return;
+    if(!freshVideoFrame(previous,video.currentTime,video.readyState)){schedule();return;}
+    previous=video.currentTime;tick(now);
+  });};
+  return schedule;
+}
 function failTracker(message: string) { trackerStatus.error = message; stopPose(); }
 export async function startPose(video: HTMLVideoElement) {
   trackerStatus.error = '';
@@ -352,16 +370,17 @@ export async function startPose(video: HTMLVideoElement) {
   const epoch = ++generation;
   latency.length=0; Object.assign(track,{lag:0,p50:0,p95:0,samples:0,camFps:0,modelMs:0,grabMs:0,fps2:0,model2:0,adaptive:settings.adaptive?'Monitoring':'Off'}); perf.fps=0;
   reach.fill(null);
-  feed.video = video;
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and a supported browser');
-  if (!video.requestVideoFrameCallback) throw new Error('This browser does not support camera frame callbacks. Update Chrome and retry.');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(settings), audio: false });
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera requires HTTPS and a supported browser. Use a phone or tablet with a camera.');
+    feed.video = video;
+    const dispose=(s:MediaStream)=>s.getTracks().forEach(t=>t.stop());
+    const stream = await bounded(navigator.mediaDevices.getUserMedia({ video: cameraConstraints(settings), audio: false }),30000,dispose);
     if (epoch !== generation) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera startup cancelled'); }
     cameraStream = stream; video.srcObject = stream;
     const cam = stream.getVideoTracks()[0];
     cam.addEventListener('ended', () => { if (epoch === generation) failTracker('Camera disconnected. Reconnect the camera and Start again.'); }, { once: true });
-    await video.play();
+    await bounded(video.play(),10000);
+    if(epoch!==generation)throw new Error('Camera startup cancelled');
     const actual = cam.getSettings();
     track.camera = `${actual.width}×${actual.height} @${Math.round(actual.frameRate ?? 0)}`;
     const model = `/models/pose_landmarker_${tuning.model}.task`;
@@ -372,8 +391,10 @@ export async function startPose(video: HTMLVideoElement) {
     if (epoch !== generation) throw new Error('Camera startup cancelled');
     lastReading = performance.now();
     const began = performance.now(); let streak=0, reduced=false;
+    document.addEventListener('visibilitychange',resetWatchdog);
     watchdog = setInterval(() => {
-      if (!document.hidden && performance.now()-lastReading > 8000) { failTracker('Tracking stopped responding. Start again to reconnect.'); return; }
+      if(document.hidden){lastReading=performance.now();streak=0;return;}
+      if (performance.now()-lastReading > 8000) { failTracker('Tracking stopped responding. Start again to reconnect.'); return; }
       streak = slowStreak(streak, perf.fps, document.hidden, performance.now()-began);
       if (!settings.adaptive || reduced || streak < 5 || (settings.resolution <= 480 && settings.fps <= 24)) return;
       reduced=true; track.adaptive='Reducing camera load…';
@@ -413,7 +434,7 @@ export function frameClock() {
 // Otherwise frames are copied out of the <video> as ImageBitmaps, one in the tracker and the newest waiting behind it.
 let worker: Worker | undefined;
 async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
-  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
   const epoch = generation, w = startingWorker = new Worker(new URL('./pose.worker.ts', import.meta.url));
   const ready = await new Promise<string | null>((resolve) => {
     const finish = (value: string | null) => { clearTimeout(giveUp); resolve(value); };
@@ -432,7 +453,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   if (cutout.asked) w.postMessage({ type: 'cut', on: true });
 
   const clock = frameClock();
-  let busy = false, last = performance.now(), sent = 0, lastCam = 0, copying = false, aspect = 16 / 9, waiting: { bitmap: ImageBitmap; t: number } | null = null;
+  let busy = false, last = performance.now(), sent = 0, lastCam = performance.now(), copying = false, grabbing=false, aspect = 16 / 9, waiting: { bitmap: ImageBitmap; t: number } | null = null;
   closeWaiting = () => { waiting?.bitmap.close(); waiting = null; };
   const send = (frame: { bitmap: ImageBitmap; t: number }) => {
     busy = true;
@@ -441,6 +462,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   };
   w.onmessage = (e) => {
     const m = e.data;
+    if(epoch!==generation){m.cut?.bitmap?.close();return;}
     if (m.type === 'failed') return failTracker('Tracking worker failed. Start again to reconnect.');
     if (m.type === 'nostream') { copying = true; track.frames = 'copied'; worker?.postMessage({ type: 'half', seat: -1 }); worker?.postMessage({ type: 'players', n: nPlayers }); partner?.terminate(); partner = null; partnerTrack?.stop(); partnerTrack = null; return; }
     if (m.type === 'hand') {
@@ -488,12 +510,14 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   // On the direct route this callback only keeps the clock; on the copy route it also lifts the frame out.
   const tick = async (now: number, meta?: VideoFrameCallbackMetadata) => {
     if (epoch !== generation) return;
-    callbackId = video.requestVideoFrameCallback(tick);
+    schedule();
     track.camFps += (1000 / Math.max(1, now - lastCam) - track.camFps) * 0.1;
     lastCam = now;
     if (meta?.captureTime) clock.saw(meta.captureTime);
-    if (!copying) return;
+    if (!copying || grabbing) return;
+    grabbing=true;
     const t0 = performance.now(), bitmap = await createImageBitmap(video).catch(() => null);
+    grabbing=false;
     if (!bitmap) return;
     if (epoch !== generation) { bitmap.close(); return; }
     track.grabMs += (performance.now() - t0 - track.grabMs) * 0.1;
@@ -502,7 +526,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
     waiting?.bitmap.close();
     waiting = frame;
   };
-  callbackId = video.requestVideoFrameCallback(tick);
+  const schedule=frameScheduler(video,epoch,tick); schedule();
   return true;
 }
 
@@ -559,19 +583,19 @@ async function askGrip(video: HTMLVideoElement, w: Worker) {
   grip.busy = true;
   const px = Math.round(rect[2] * vw);
   const bitmap = await createImageBitmap(video, Math.round(rect[0] * vw), Math.round(rect[1] * vh), px, px, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'medium' }).catch(() => null);
-  if (bitmap) w.postMessage({ type: 'hand', bitmap }, [bitmap]); else grip.busy = false;
+  if (bitmap && worker===w) w.postMessage({ type: 'hand', bitmap }, [bitmap]); else {bitmap?.close();if(worker===w)grip.busy=false;}
 }
 
 // Fallback: the original main-thread path, for browsers where the worker route is not available.
 async function startInline(video: HTMLVideoElement, model: string) {
   const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
-  const fileset = await FilesetResolver.forVisionTasks('/wasm');
+  const fileset = await bounded(FilesetResolver.forVisionTasks('/wasm'),25000);
   const make = (delegate: 'GPU' | 'CPU') =>
     PoseLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numPoses: nPlayers })
       .then((l) => ((perf.delegate = `${delegate} inline`), l));
-  const epoch = generation, modelInstance = await make('GPU').catch(() => make('CPU'));
+  const epoch = generation, modelInstance = await bounded(make('GPU').catch(() => make('CPU')),30000,l=>l.close());
   if (epoch !== generation) { modelInstance.close(); throw new Error('Camera startup cancelled'); }
-  landmarker = modelInstance;
+  landmarker = modelInstance; track.frames='inline';
   let last = performance.now();
   const tick = () => {
     if (epoch !== generation || !landmarker) return;
@@ -580,9 +604,9 @@ async function startInline(video: HTMLVideoElement, model: string) {
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
     const ms=performance.now()-now; recordLatency(ms); track.lag += (ms-track.lag)*0.1; track.modelMs += (ms-track.modelMs)*0.1; track.camFps=perf.fps;
     last = now;
-    callbackId = video.requestVideoFrameCallback(tick);
+    schedule();
   };
-  callbackId = video.requestVideoFrameCallback(tick);
+  const schedule=frameScheduler(video,epoch,tick); schedule();
 }
 
 // ?sim — the mouse is everyone's right hand; arrows jump/crouch/lean; A / D raise the left / right hand; F closes the fist.

@@ -12,6 +12,8 @@ import { FitnessDashboard, RoutineStep } from './fitness-ui.tsx';
 import { DataManager, PerformanceReport } from './data-ui.tsx';
 import { renameProfile } from './data-tools.ts';
 import { normalizeFitness, prefsFor, isGame, stepSeconds, newStep, type WorkoutStep, type FitnessPrefs, type FitnessLog } from './fitness.ts';
+import { DeviceSetup } from './device-ui.tsx';
+import { cameraError } from './device.ts';
 import { TrackingControls } from './tracking-ui.tsx';
 import { settings } from './tracking-settings.ts';
 import { isAir, isLow, feed, grip, perf, players, setPlayers, sim, startPose, stopPose, trackerStatus, track, tuning } from './pose.ts';
@@ -40,7 +42,7 @@ const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as con
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
 type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][]; seconds: number[]; practice?: Practice; practiceOptions?:PracticeOptions };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' | 'data' | 'training' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice; practiceOptions?:PracticeOptions } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' | 'fitness' | 'workout' | 'data' | 'training' | 'setup' } | { at: 'brief'; game: Game; stage: number; mode: string; practice?: Practice; practiceOptions?:PracticeOptions } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -53,7 +55,7 @@ const BITS = Array.from({ length: 14 }, (_, i) => vars({
   '--c': ['var(--pink)', 'var(--cyan)', 'var(--yellow)', 'var(--lime)'][i % 4],
 }));
 const Backdrop = ({ ingame }: { ingame: boolean }) => (
-  <div className={ingame ? 'backdrop ingame' : 'backdrop'}>
+  <div aria-hidden="true" className={ingame ? 'backdrop ingame' : 'backdrop'}>
     <div className="blob a" /><div className="blob b" /><div className="blob c" />
     {!ingame && BITS.map((style, i) => <div key={i} className="bit" style={style} />)}
   </div>
@@ -213,7 +215,7 @@ function HandCursor() {
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); target?.classList.remove('hot'); grip.want = false; };
   }, []);
-  return <div className="cursor" ref={el} />;
+  return <div aria-hidden="true" className="cursor" ref={el} />;
 }
 
 // Where the camera sees you, without showing the camera: a little frame with a stick figure per player, drawn from
@@ -263,6 +265,7 @@ function App() {
   const libraryView=useRef<HTMLDivElement>(null);
   const [dataFromStart,setDataFromStart]=useState(false);
   const [trackingFromStart,setTrackingFromStart] = useState(false);
+  const [trackingFromSetup,setTrackingFromSetup]=useState(false);
   const [screen, setScreen] = useState<Screen>({ at: 'start' });
   const [error, setError] = useState('');
   const [db, setDb] = useState(() => load(sim));
@@ -367,14 +370,14 @@ function App() {
   };
   const leaveRoutine=()=>{if(confirm('End this routine? Completed steps stay in your activity history.')){setWorkout(null);setWorkoutDone('Routine ended early.');go({at:'fitness'});}};
   useEffect(() => {
-    if (sim || screen.at === 'start' || ((screen.at === 'tracking'||screen.at==='data') && !feed.video)) return;
+    if(screen.at==='start'||starting||((screen.at==='tracking'||screen.at==='data')&&!feed.video))return;
     let missingSince = 0;
     const timer = window.setInterval(() => {
-      if (trackerStatus.error) {
-        stopPose(); setPaused(false); setPauseReason(''); setError(trackerStatus.error || 'Camera disconnected. Reconnect and start again.');
-        setWorkout(null);setScreen({ at: 'start' }); return;
+      if (!sim && trackerStatus.error) {
+        const reason=trackerStatus.error;stopPose();trackerStatus.error='';setPaused(false);setPauseReason('');setError(reason);
+        setWorkout(null);setScreen({at:screen.at==='setup'?'setup':'start'});return;
       }
-      if (screen.at !== 'play' || paused) { missingSince = 0; return; }
+      if (sim || screen.at !== 'play' || paused) { missingSince = 0; return; }
       const now = performance.now();
       if (players.slice(0, n).every(p => p.present)) { missingSince = 0; return; }
       missingSince ||= now;
@@ -383,9 +386,10 @@ function App() {
     const hidden = () => { if (document.hidden && screen.at === 'play') { setPauseReason('App was hidden. Resume when ready.'); shell.pause(); } };
     document.addEventListener('visibilitychange', hidden);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', hidden); };
-  }, [screen.at, n, paused, shell]);
+  }, [screen.at, n, paused, shell, starting]);
   useEffect(() => { const stop = () => { if (!sim) stopPose(); }; const restore = (e: PageTransitionEvent) => { if (e.persisted && !sim) { setPaused(false); setWorkout(null); setScreen({ at: 'start' }); setError('Camera was stopped while away. Press Start to reconnect.'); } }; window.addEventListener('pagehide', stop); window.addEventListener('pageshow', restore); return () => { window.removeEventListener('pagehide', stop); window.removeEventListener('pageshow', restore); stop(); }; }, []);
 
+  useEffect(()=>{if(screen.at==='play')return;const h=document.querySelector<HTMLElement>('.screen h1,.screen h2');if(h){h.tabIndex=-1;h.focus({preventScroll:true});}},[screen.at]);
   const go = (s: Screen) => {
     if (s.at === 'play') { setRoundId(v=>v+1); setGameReady(false); setError(''); setPauseReason(''); setPaused(false); energy0.current = players.map((p) => p.energy); }
     if (s.at === 'brief') s.game.Play.warm(); // fetch the renderer and this game's code while the player reads how to play
@@ -393,7 +397,7 @@ function App() {
   };
   const chooseMode = (m: Mode) => { setMode(m); setPlayers(m === 'together' ? 2 : 1); };
   const toggleFx = () => { effects.on = !fx; setFx(!fx); try { localStorage.setItem('romp.fx', fx ? 'off' : 'on'); } catch { /* private mode */ } };
-  const start = async () => {
+  const start = async (destination:'home'|'setup'='home') => {
     if (startingRef.current) return;
     startingRef.current = true; setStarting(true); setError('');
     void audio().resume(); // same reason: games are later started by a hand-dwell, which is not a user gesture
@@ -401,9 +405,9 @@ function App() {
     try { await startPose(video.current!); }
     catch (e) {
       stopPose();
-      return setError(`Camera or tracker failed: ${(e as Error).message}. Allow camera access and retry on HTTPS.`);
+      return setError(cameraError(e));
     } finally { startingRef.current = false; setStarting(false); }
-    go({ at: 'home' });
+    go({ at: destination });
   };
   // Two people on stage play as one team where the game knows how; what they score is then kept apart from solo scores.
   const teamOf = (game: Game) => n === 2 && !!game.team && (coop || !!game.crew);
@@ -457,7 +461,7 @@ function App() {
   const party = screen.at === 'results' && screen.rewards.some((r) => r.stars === 3 || r.levelUp || r.newBest);
   return (
     <Shell.Provider value={shell}>
-      <video className={screen.at === 'tracking' ? 'mirror bright' : 'mirror'} ref={video} muted playsInline />
+      <video aria-hidden="true" className={screen.at === 'tracking' ? 'mirror bright' : 'mirror'} ref={video} muted playsInline />
       {screen.at !== 'tracking' && <Backdrop ingame={screen.at === 'play'} />}
       {screen.at === 'start' && (
         <div className="screen start-screen" style={{ alignItems: 'center', justifyContent: 'safe center', textAlign: 'center', gap: '2rem' }}>
@@ -468,13 +472,15 @@ function App() {
           <div className="row" style={{ justifyContent: 'center' }}>
             {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
           </div>
-          <button className="primary giant" disabled={starting} onClick={start}>{starting ? 'Starting camera…' : 'Start'}</button>
+          <button className="primary giant" disabled={starting} onClick={()=>void start()}>{starting ? 'Starting camera…' : 'Start'}</button>
           <p className="dim" role="status">{online?(offlineReady?'App shell saved on this device':'Online'):'Offline · camera models may need a previous online session'}</p>
+          <button disabled={starting} onClick={()=>{setError('');go({at:'setup'});}}>Device setup</button>
           <button disabled={starting} onClick={()=>{setDataFromStart(true);go({at:'data'});}}>Profiles and data</button>
-          <button disabled={starting} onClick={()=>{setTrackingFromStart(true);go({at:'tracking'});}}>Camera and tracking settings</button>
-          {error && <p className="error">{error}</p>}
+          <button disabled={starting} onClick={()=>{setTrackingFromSetup(false);setTrackingFromStart(true);go({at:'tracking'});}}>Camera and tracking settings</button>
+          {error && <p role="alert" className="error">{error}</p>}
         </div>
       )}
+      {screen.at==='setup'&&<DeviceSetup starting={starting} error={error} connect={()=>void start('setup')} disconnect={()=>{stopPose();trackerStatus.error='';setError('');}} finish={()=>go({at:'home'})} settings={()=>{setTrackingFromSetup(true);go({at:'tracking'});}} back={()=>{if(feed.video||sim&&perf.delegate==='sim')go({at:'home'});else go({at:'start'});}}/>}
       {screen.at === 'home' && (
         <div className="screen game-library" ref={libraryView}>
           <header className="library-header">
@@ -483,11 +489,12 @@ function App() {
             <nav className="library-nav" aria-label="Main navigation">
             <button className="ghost" data-touch-only onClick={toggleFullscreen}>{fullscreen?'Exit fullscreen':'Fullscreen'}</button>
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
-            <button className="ghost" onClick={() => {setTrackingFromStart(false);go({ at: 'tracking' });}}>🎯 Tracking</button>
+            <button className="ghost" onClick={() => {setTrackingFromSetup(false);setTrackingFromStart(false);go({ at: 'tracking' });}}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
             <button className="ghost" onClick={() => {setWorkoutDone('');go({at:'fitness'});}}>Fitness</button>
             <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
             <button className="ghost" onClick={()=>go({at:'training'})}>Training & cups</button>
+            <button className="ghost" data-touch-only onClick={()=>go({at:'setup'})}>Device setup</button>
             <button className="ghost" data-touch-only onClick={()=>{setDataFromStart(false);go({at:'data'});}}>Profiles &amp; data</button>
             </nav>
           </header>
@@ -675,8 +682,8 @@ function App() {
       {screen.at === 'tracking' && (
         <div className="screen tracking-screen">
           <TrackingView />
-          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={()=>go({at:trackingFromStart?'start':'home'})}>← Back</button></div>
-          <TrackingControls restart={()=>{stopPose();go({at:'start'});}} />
+          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={()=>go({at:trackingFromSetup?'setup':trackingFromStart?'start':'home'})}>← Back</button></div>
+          <TrackingControls restart={()=>{stopPose();go({at:trackingFromSetup?'setup':'start'});}} />
         </div>
       )}
       {screen.at === 'badges' && (
@@ -727,8 +734,8 @@ function App() {
           })()}
         </div>
       )}
-      {screen.at !== 'start' && screen.at !== 'tracking' && screen.at!=='data' && <Presence small={screen.at === 'play'} />}
-      {screen.at!=='data' && screen.at!=='fitness' && screen.at!=='workout' && !(workout && screen.at==='results') && ((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
+      {screen.at !== 'start' && screen.at !== 'tracking' && screen.at!=='data' && screen.at!=='setup' && <Presence small={screen.at === 'play'} />}
+      {screen.at!=='setup' && screen.at!=='data' && screen.at!=='fitness' && screen.at!=='workout' && !(workout && screen.at==='results') && ((screen.at !== 'play' && screen.at !== 'start') || paused) && <HandCursor />}
     </Shell.Provider>
   );
 }
