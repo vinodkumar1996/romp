@@ -17,6 +17,8 @@ export default defineConfig({
       const hash=createHash('sha256').update(template);
       for(const f of files)hash.update(f).update(readFileSync('dist/'+f));
       const version='romp-shell-'+hash.digest('hex').slice(0,16);
+      const commit=process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? '';
+      writeFileSync('dist/health.json',JSON.stringify({status:'ok',version,commit:/^[a-f0-9]{40}$/.test(commit)?commit:null,assets:files.filter(f=>f.startsWith('assets/'))}));
       writeFileSync('dist/sw.js',template.replace("'__ROMP_CACHE__'",JSON.stringify(version)).replace('__ROMP_SHELL__',JSON.stringify(files.map(f=>'/'+f))));
     }
   }]

@@ -1,0 +1,33 @@
+name: Romp quality
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: node scripts/check-offline.mjs
+      - run: npm audit --audit-level=high
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: |
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > /tmp/romp-preview.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do curl -fsS http://127.0.0.1:4173/health.json && break; sleep 1; done
+          node scripts/check-health.mjs
+          BROWSER=${{ matrix.browser }} node scripts/check-browser.mjs
